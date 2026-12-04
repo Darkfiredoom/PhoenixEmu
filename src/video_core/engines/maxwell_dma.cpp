@@ -19,6 +19,7 @@
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/guest_memory.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_base.h"
 #include "video_core/textures/decoders.h"
 
@@ -287,6 +288,17 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
     auto& accelerate = rasterizer->AccessAccelerateDMA();
     if (!reverse_rows && regs.src_params.layer == 0 &&
         accelerate.ImageToBuffer(copy_info, src_operand, dst_operand)) {
+        // Flush accelerated image-to-buffer copies on Switch 2 before semaphore release so
+        // guest reads (e.g. Pokopia photos) see up-to-date memory.
+        static const bool flush_readbacks = [] {
+            const char* value = std::getenv("EDEN_NX2_DMA_READBACK_FLUSH");
+            return value == nullptr || value[0] != '0';
+        }();
+        if (flush_readbacks && Tegra::g_nx2_ampere.load(std::memory_order_relaxed)) {
+            memory_manager.FlushRegion(dst_operand.address,
+                                       static_cast<size_t>(dst_operand.pitch) * regs.line_count,
+                                       VideoCommon::CacheType::BufferCache);
+        }
         return;
     }
 

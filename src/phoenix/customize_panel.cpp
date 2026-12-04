@@ -27,6 +27,7 @@
 #include <QVBoxLayout>
 
 #include "common/fs/path_util.h"
+#include "common/settings.h"
 #include "qt_common/game_list/case_art.h"
 #include "phoenix/customize_panel.h"
 #include "phoenix/util/phoenix_theme.h"
@@ -513,6 +514,32 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
         s->addWidget(icon_options);
     }
 
+    // --- Switch 2 HOME Menu ---
+    {
+        QVBoxLayout* const s = add_section(tr("Switch 2 HOME Menu"));
+        s->addWidget(new QLabel(tr("HOME Menu applet")));
+        home_menu_mode_group = Segments(
+            s, {tr("Custom (Switch 2)"), tr("Firmware"), tr("Off")}, [this](int id) {
+                Settings::values.home_menu_applet_mode = static_cast<Settings::AppletMode>(id);
+                Changed();
+            });
+
+        home_menu_theme_options = new QWidget;
+        auto* const th = new QVBoxLayout(home_menu_theme_options);
+        th->setContentsMargins(0, 4, 0, 0);
+        th->addWidget(new QLabel(tr("Switch 2 HOME theme")));
+        home_menu_theme_group = Segments(th, {tr("Dark"), tr("Light")}, [this](int id) {
+            UISettings::values.switch2_home_dark_theme = (id == 0);
+            Changed();
+        });
+        s->addWidget(home_menu_theme_options);
+
+        auto* const open_home_menu = new QPushButton(tr("Open Switch 2 HOME Menu..."));
+        connect(open_home_menu, &QPushButton::clicked, this,
+                &CustomizePanel::OpenHomeMenuRequested);
+        s->addWidget(open_home_menu);
+    }
+
     // --- Sounds ---
     {
         QVBoxLayout* const s = add_section(tr("Home screen sounds"));
@@ -720,9 +747,11 @@ void CustomizePanel::ResetToDefaults() {
                           &v.home_show_greeting, &v.home_show_quote, &v.home_anim_enabled,
                           &v.home_anim_rays,
                           &v.home_anim_game_glow,
-                          &v.home_anim_pulse, &v.home_anim_vignette}) {
+                          &v.home_anim_pulse, &v.home_anim_vignette,
+                          &v.switch2_home_dark_theme}) {
         ResetSetting(*setting);
     }
+    Settings::values.home_menu_applet_mode = Settings::values.home_menu_applet_mode.GetDefault();
     // The picture and the recent list stay, ready for a switch back to Picture.
     Changed(true);
 }
@@ -866,5 +895,12 @@ void CustomizePanel::Refresh() {
     hum_box->setChecked(v.menu_ambient.GetValue());
     clicks_box->setChecked(v.menu_sounds.GetValue());
     mute_box->setChecked(v.menu_muted.GetValue());
+
+    const int applet_mode = static_cast<int>(Settings::values.home_menu_applet_mode.GetValue());
+    if (QAbstractButton* const mode_btn =
+            home_menu_mode_group->button(std::clamp(applet_mode, 0, 2))) {
+        mode_btn->setChecked(true);
+    }
+    home_menu_theme_group->button(v.switch2_home_dark_theme.GetValue() ? 0 : 1)->setChecked(true);
     refreshing = false;
 }

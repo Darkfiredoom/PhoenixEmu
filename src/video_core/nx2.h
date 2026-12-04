@@ -590,3 +590,11 @@ private:
 };
 
 } // namespace Tegra
+
+namespace VideoCore::AsyncReadback {
+
+/// Set on the fence thread while it writes a released fence's downloads with a cache lock held.
+/// Waiting there for a later read would wait for the GPU back, which may need the same lock.
+inline thread_local bool t_finished_reads_only{};
+
+} // namespace VideoCore::AsyncReadback

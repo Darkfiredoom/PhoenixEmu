@@ -1848,7 +1848,6 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     for (TextureInst& texture_inst : to_replace) {
         // TODO: Handle arrays
         IR::Inst* const inst{texture_inst.inst};
-        const bool is_bindless = IsBindless(*inst);
         inst->ReplaceOpcode(IndexedInstruction(*inst));
 
         const auto& cbuf{texture_inst.cbuf};
@@ -1866,10 +1865,12 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             if (flags.type != TextureType::Color2D) {
                 break;
             }
-            // Normalized once the descriptor is known (below).
+            // Normalized once the descriptor is known (below). A handle computed per draw has
+            // no single descriptor here, so leave it unnormalized.
             is_rect_sample =
                 (!host_info.runtime_rectangle_sampling || program.stage == Stage::Compute) &&
-                !is_bindless && ReadTextureTypeCached(env, cbuf) == TextureType::Color2DRect;
+                cbuf.handle_program == ~0U &&
+                ReadTextureTypeCached(env, cbuf) == TextureType::Color2DRect;
             break;
         case IR::Opcode::ImageFetch:
             if (flags.type == TextureType::Color2D || flags.type == TextureType::Color2DRect ||

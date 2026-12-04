@@ -69,8 +69,8 @@ struct NumericProgram {
         const u64 insn = u64{format} << 8 | u64{source_format} << 10 | u64{2} << 20 |
                          u64{rounding} << 39 |
                          u64{is_signed} << (to_float ? 13 : 12) |
-                         u64{negate} << (to_float ? 45 : 49) |
-                         u64{absolute} << (to_float ? 49 : 45);
+                         u64{negate} << 45 |
+                         u64{absolute} << 49;
         if (to_float) {
             visitor.I2F_reg(insn);
         } else {

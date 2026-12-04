@@ -56,6 +56,8 @@ signals:
     void CloseRequested();
     /// The case art folder changed: the game list reads it again.
     void CaseArtFolderChanged();
+    /// Opens the built-in Switch 2-inspired HOME Menu applet.
+    void OpenHomeMenuRequested();
 
 private:
     struct ColourRow {
@@ -140,6 +142,10 @@ private:
     QCheckBox* hum_box{};
     QCheckBox* clicks_box{};
     QCheckBox* mute_box{};
+
+    QButtonGroup* home_menu_mode_group{};
+    QWidget* home_menu_theme_options{};
+    QButtonGroup* home_menu_theme_group{};
 
     std::vector<std::pair<QPushButton*, std::function<std::string()>>> colour_buttons;
 };

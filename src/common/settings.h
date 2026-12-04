@@ -174,6 +174,8 @@ struct Values {
                                                   linkage, AppletMode::HLE, "wifi_web_auth_applet_mode", Category::LibraryApplet};
     Setting<AppletMode> my_page_applet_mode{linkage, AppletMode::LLE, "my_page_applet_mode",
                                             Category::LibraryApplet};
+    Setting<AppletMode> home_menu_applet_mode{linkage, AppletMode::LLE, "home_menu_applet_mode",
+                                              Category::LibraryApplet};
     SwitchableSetting<bool> enable_overlay{linkage, false, "enable_overlay", Category::LibraryApplet};
 
     // Audio
@@ -761,6 +763,12 @@ struct Values {
     SwitchableSetting<bool> mkw_30fps{linkage, false, "mkw_30fps", Category::RendererAdvanced};
     SwitchableSetting<bool> mkw_dynamic_fps{linkage, false, "mkw_dynamic_fps",
                                             Category::RendererAdvanced};
+    SwitchableSetting<bool> hyrule_dynamic_fps{linkage, false, "hyrule_dynamic_fps",
+                                               Category::RendererAdvanced};
+    SwitchableSetting<bool> hyrule_30fps{linkage, false, "hyrule_30fps", Category::RendererAdvanced};
+
+    // Donkey Kong Bananza: lock its frame rate controller to 30 fps (loader/nso.cpp).
+    SwitchableSetting<bool> dk_30fps{linkage, false, "dk_30fps", Category::RendererAdvanced};
 
     // Yoshi and the Mysterious Book: built-in fixed-resolution and AA patch (Add-Ons tab).
     SwitchableSetting<bool> yoshi_patch{linkage, false, "yoshi_4k_patch", Category::System};

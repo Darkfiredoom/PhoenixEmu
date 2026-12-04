@@ -765,7 +765,7 @@ void Maxwell3D::ReplayConstBufferWords(Core::System& system, std::span<const u64
         if (profile) [[unlikely]] {
             VideoCommon::Nx2Profile::CountRegisterWrite(method, regs.reg_array[method] == argument);
         }
-        ProcessDirtyRegisters(method, ProcessShadowRam(method, argument));
+        ProcessDirtyRegisters<true>(method, ProcessShadowRam(method, argument));
     }
     const VideoCommon::Nx2Profile::FineScope upload_scope{VideoCommon::Nx2Profile::Zone::CbUpload};
     if (VideoCommon::Nx2FastDraw::Enabled()) {

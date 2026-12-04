@@ -48,6 +48,10 @@ public:
         return static_cast<u64>(due);
     }
 
+    std::optional<u64> LastAcquiredPts() const {
+        return offset ? std::optional<u64>{last_acquired_pts} : std::nullopt;
+    }
+
 private:
     std::optional<s64> offset; ///< Host time minus pts of the frame the clock started from
     s64 last_acquire{};

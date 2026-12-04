@@ -83,6 +83,7 @@
 #include "applets/qt_amiibo_settings.h"
 #include "applets/qt_controller.h"
 #include "applets/qt_error.h"
+#include "applets/qt_home_menu.h"
 #include "applets/qt_profile_select.h"
 #include "applets/qt_software_keyboard.h"
 #include "applets/qt_web_browser.h"
@@ -980,7 +981,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         } else if (lp.launch_setup) {
             LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
         } else if (lp.launch_qlaunch) {
-            LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
+            LaunchHomeMenu();
         } else if (lp.launch_hlaunch) {
             std::filesystem::path const sd_dir =
                 Common::FS::GetEdenPathString(Common::FS::EdenPath::SDMCDir);
@@ -2356,6 +2357,7 @@ void MainWindow::ToggleCustomizePanel() {
                     child->update();
                 }
                 UpdateGameDetailsPanel();
+                UpdateMenuState();
             },
             [this](Settings::GameListMode mode) { SetGameListMode(mode); },
             [this](u32 size) {
@@ -2368,6 +2370,8 @@ void MainWindow::ToggleCustomizePanel() {
             this);
         connect(customize_panel, &CustomizePanel::CaseArtFolderChanged, this,
                 [this] { game_list->RefreshGameDirectory(); });
+        connect(customize_panel, &CustomizePanel::OpenHomeMenuRequested, this,
+                &MainWindow::LaunchSwitch2HomeMenu);
         connect(customize_panel, &CustomizePanel::CloseRequested, this, [this] {
             customize_panel->hide();
             UpdateGameDetailsPanel();
@@ -2740,9 +2744,8 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Launch_Controller, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Controller), std::nullopt);
     });
-    connect_menu(ui->action_Launch_QLaunch, [this] {
-        LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
-    });
+    connect_menu(ui->action_Launch_QLaunch, &MainWindow::LaunchHomeMenu);
+    connect_menu(ui->action_Launch_Switch2Home, &MainWindow::LaunchSwitch2HomeMenu);
     // Tools (cabinet)
     connect_menu(ui->action_Launch_Cabinet_Nickname_Owner, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Cabinet),
@@ -2938,7 +2941,7 @@ void MainWindow::UpdateMenuState() {
         ui->action_Launch_PhotoViewer,       ui->action_Launch_Cabinet_Nickname_Owner,
         ui->action_Launch_Cabinet_Eraser,    ui->action_Launch_Cabinet_Restorer,
         ui->action_Launch_Cabinet_Formatter, ui->action_Launch_MiiEdit,
-        ui->action_Launch_QLaunch,           ui->action_Launch_Controller};
+        ui->action_Launch_Controller};
 
     for (QAction* action : running_actions) {
         action->setEnabled(emulation_running);
@@ -2952,6 +2955,16 @@ void MainWindow::UpdateMenuState() {
     for (QAction* action : applet_actions) {
         action->setEnabled(is_firmware_available && !emulation_running);
     }
+
+    const bool custom_home_menu =
+        Settings::values.home_menu_applet_mode.GetValue() == Settings::AppletMode::HLE;
+    ui->menu_Applets->setEnabled(!emulation_running);
+    ui->action_Launch_QLaunch->setEnabled(!emulation_running &&
+                                          (is_firmware_available || custom_home_menu));
+    ui->action_Launch_QLaunch->setText(custom_home_menu ? tr("&Home Menu (Switch 2-inspired)")
+                                                        : tr("&Home Menu (firmware)"));
+    ui->action_Launch_Switch2Home->setEnabled(!emulation_running);
+    ui->action_Launch_Switch2Home->setVisible(!custom_home_menu);
 
     ui->action_Capture_Screenshot->setEnabled(emulation_running && !is_paused);
 
@@ -5568,6 +5581,7 @@ void MainWindow::OnConfigure() {
     }
 
     UISettings::values.configuration_applied = false;
+    UpdateMenuState();
 
     config->SaveAllValues();
 
@@ -6017,6 +6031,7 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
     QtCommon::system->HIDCore().ReloadInputDevices();
 
     UISettings::values.configuration_applied = false;
+    UpdateMenuState();
 
     if (!is_powered_on) {
         config->SaveAllValues();
@@ -7123,6 +7138,51 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
     }));
 }
 
+void MainWindow::LaunchHomeMenu() {
+    if (Settings::values.home_menu_applet_mode.GetValue() != Settings::AppletMode::HLE) {
+        LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
+        return;
+    }
+    LaunchCustomHomeMenu();
+}
+
+void MainWindow::LaunchSwitch2HomeMenu() {
+    LaunchCustomHomeMenu();
+}
+
+void MainWindow::LaunchCustomHomeMenu() {
+    if (emulation_running) {
+        return;
+    }
+
+    auto* const model = static_cast<GameListModel*>(game_list->GetModel());
+    QtHomeMenuDialog dialog(*QtCommon::system, model, this);
+
+    QString pending_launch_path;
+    connect(&dialog, &QtHomeMenuDialog::LaunchGameRequested, this,
+            [&pending_launch_path](const QString& file_path, u64) {
+                pending_launch_path = file_path;
+            });
+    connect(&dialog, &QtHomeMenuDialog::ToggleFavoriteRequested, this, [model](u64 program_id) {
+        if (model != nullptr) {
+            model->ToggleFavorite(program_id);
+        }
+    });
+    connect(&dialog, &QtHomeMenuDialog::OpenFolderRequested, this,
+            &MainWindow::OnGameListOpenFolder);
+    connect(&dialog, &QtHomeMenuDialog::ConfigureGameRequested, this,
+            &MainWindow::OnGameListOpenPerGameProperties);
+    connect(&dialog, &QtHomeMenuDialog::ConfigureEmulatorRequested, this,
+            &MainWindow::OnConfigure);
+
+    dialog.exec();
+    OnSaveConfig();
+
+    if (!pending_launch_path.isEmpty() && ConfirmChangeGame()) {
+        BootGame(pending_launch_path, ApplicationAppletParameters());
+    }
+}
+
 void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
                                       std::optional<Service::NFP::CabinetMode> cabinet_mode) {
     auto const program_id = Service::AM::AppletProgramId(raw_program_id);
@@ -7990,12 +8050,18 @@ void MainWindow::HideMouseCursor() {
 }
 
 void MainWindow::ShowMouseCursor() {
-    render_window->unsetCursor();
+    render_window->SetCursorHidden(false);
     if (QtCommon::emu_thread != nullptr && UISettings::values.hide_mouse)
         mouse_hide_timer.start();
 }
 
 void MainWindow::OnMouseActivity() {
+    // A game reading the Switch 2 mouse draws its own pointer: the host one would be a second
+    // cursor.
+    if (QtCommon::system->HIDCore().IsNmouseInUse()) {
+        render_window->SetCursorHidden(true);
+        return;
+    }
     if (!Settings::values.mouse_panning) {
         ShowMouseCursor();
     }
@@ -8082,15 +8148,15 @@ void MainWindow::SetFirmwareVersion() {
 
     if (result.IsError() || !CheckFirmwarePresence()) {
         LOG_INFO(Frontend, "Installed firmware: No firmware available");
-        ui->menu_Applets->setEnabled(false);
         ui->menu_Create_Shortcuts->setEnabled(false);
         firmware_label->setVisible(false);
+        UpdateMenuState();
         return;
     }
 
     firmware_label->setVisible(true);
-    ui->menu_Applets->setEnabled(true);
     ui->menu_Create_Shortcuts->setEnabled(true);
+    UpdateMenuState();
 
     const std::string display_version(firmware_data.display_version.data());
     const std::string display_title(firmware_data.display_title.data());

@@ -90,18 +90,30 @@ inline void SetEnabledForTest(bool on) {
     return verify;
 }
 
-inline std::atomic<u64> g_serial{1};
+/// On its own cache line, away from g_enabled.
+alignas(64) inline std::atomic<u64> g_serial{1};
 /// The last break's reason and, for Register and Method, its 3D method (diagnostics).
 inline std::atomic<u32> g_last_break{};
 
+/// The thread that draws reads the serial before each draw (Serial). Once one of its breaks
+/// bumped the serial since that read, later breaks skip the atomic add until the next Serial().
+inline thread_local bool t_reads_serial{};
+inline thread_local bool t_serial_bumped{};
+
 inline void Break(Reason reason, u32 method = 0) {
-    if (Enabled()) {
+    if (!Enabled()) {
+        return;
+    }
+    g_last_break.store(static_cast<u32>(reason) | (method << 8), std::memory_order_relaxed);
+    if (!(t_reads_serial && t_serial_bumped)) {
         g_serial.fetch_add(1, std::memory_order_relaxed);
-        g_last_break.store(static_cast<u32>(reason) | (method << 8), std::memory_order_relaxed);
+        t_serial_bumped = t_reads_serial;
     }
 }
 
 inline u64 Serial() {
+    t_reads_serial = true;
+    t_serial_bumped = false;
     return g_serial.load(std::memory_order_relaxed);
 }
 

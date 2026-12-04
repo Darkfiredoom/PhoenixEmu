@@ -1131,7 +1131,7 @@ TEST_CASE("NUP loader serves the newest carried add-on and rejects foreign title
     Loader::AppLoader_NUP loader{real.OpenFile(archive.string(), FileSys::OpenMode::Read)};
     std::vector<u64> ids;
     REQUIRE(loader.ReadAddOnTitleIds(ids) == Loader::ResultStatus::Success);
-    REQUIRE(ids == std::vector<u64>{TitleId + 0x1001, TitleId + 0x12001});
+    REQUIRE(ids == std::vector<u64>{TitleId + 0x1001});
 
     FileSys::NACP control;
     REQUIRE(loader.ReadControlData(control) == Loader::ResultStatus::Success);

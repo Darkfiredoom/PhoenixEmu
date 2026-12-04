@@ -20,6 +20,10 @@ constexpr bool IsTooLargeToBack(u64 texels, u64 bytes) {
     return texels > MaxBackedImageTexels && bytes > MaxBackedImageBytes;
 }
 
+constexpr bool UsesUnbackedFallback(u64 texels, u64 bytes, bool may_fail) {
+    return !may_fail || IsTooLargeToBack(texels, bytes);
+}
+
 /// How a large image gets its memory.
 enum class LargeImagePlan : u8 {
     Back,   ///< Within the dense limit.

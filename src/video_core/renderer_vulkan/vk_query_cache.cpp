@@ -272,7 +272,8 @@ public:
                             "count (drop {})",
                             current_query->size_slots, bank_bound_resets);
             }
-            ResetCounter();
+            // Past a bank, carry the count into the amend value instead of resetting.
+            CarryCurrentQuery();
         }
     }
 
@@ -523,10 +524,7 @@ public:
             });
         }
 
-        ReplicateCurrentQueryIfNeeded();
-        std::function<void()> func([this] { amend_value = accumulation_value; });
-        rasterizer->SyncOperation(std::move(func));
-        AbandonCurrentQuery();
+        CarryCurrentQuery();
         num_slots_used = 0;
         first_accumulation_checkpoint = (std::numeric_limits<size_t>::max)();
         last_accumulation_checkpoint = 0;
@@ -699,7 +697,14 @@ private:
         current_query_id = 0;
     }
 
-    void ReplicateCurrentQueryIfNeeded() {
+    void CarryCurrentQuery() {
+        ReplicateCurrentQuery();
+        std::function<void()> func([this] { amend_value = accumulation_value; });
+        rasterizer->SyncOperation(std::move(func));
+        AbandonCurrentQuery();
+    }
+
+    void ReplicateCurrentQuery() {
         if (pending_sync.empty()) {
             return;
         }

@@ -32,6 +32,8 @@
 #include "common/dkb_frame_trace.h"
 #include "common/game_presets.h"
 #include "common/settings.h"
+#include "core/hle/service/nx2_frame_interval.h"
+#include "core/hle/service/nx2_present.h"
 #include "common/thread.h"
 #include "core/core.h"
 #include "core/arm/dynarmic/window_trace.h"
@@ -1920,48 +1922,27 @@ private:
         // previous frame's fence instead and let the game prepare frame N+1 meanwhile (waiting
         // for this frame there cost 8-56 ms of every 34-105 ms frame, or never finished).
         // EDEN_NX2_FRAMES_AHEAD=1 always waits for the previous frame, =0 always for this one.
-        static const int frames_ahead_setting = [] {
-            const char* value = std::getenv("EDEN_NX2_FRAMES_AHEAD");
-            return value == nullptr ? -1 : value[0] == '1' ? 1 : 0;
-        }();
-        // Donkey Kong Bananza's channels wait on each other every frame, so it always ran a frame
-        // ahead, where it rewrote memory the GPU thread hadn't read yet (misread commands, then
-        // a freeze or crash; rubberbanding while moving). Title 1 runs ahead without either.
-        constexpr u64 DonkeyKongBananzaProgramId = 0x040074A01BF12000ULL;
-        // Ocarina waited ~12 ms a frame on its previous frame's fence here (#161).
-        constexpr u64 OcarinaOfTimeProgramId = 0x0400486024DEC000ULL;
-        int frames_ahead = frames_ahead_setting;
+        static const char* const frames_ahead_setting = std::getenv("EDEN_NX2_FRAMES_AHEAD");
         const u64 app_program_id = system.GetApplicationProcessProgramID();
-        if (frames_ahead == -1 &&
-            (app_program_id == DonkeyKongBananzaProgramId || app_program_id == Settings::SplatoonRaidersProgramId)) {
-            frames_ahead = 0;
-        } else if (frames_ahead == -1 && app_program_id == OcarinaOfTimeProgramId) {
-            frames_ahead = 1;
-        }
+        const auto wait_policy = ChooseNx2PresentWait(frames_ahead_setting, app_program_id);
         const auto entered = std::chrono::steady_clock::now();
-        if (frames_ahead == 1 || (frames_ahead == -1 && !WaitForFrame(~w[22], w[24], true))) {
-            LOG_DEBUG(Service, "nx2:vi2 present #{} fence ({}, {:#x}), waiting for ({}, {:#x}); now {:#x}",
-                      m_presents, ~w[22], w[24], m_previous_fence_id, m_previous_fence_value,
-                      ~w[22] < 192 ? system.Host1x().GetSyncpointManager().GetGuestSyncpointValue(~w[22]) : 0U);
-            // With EDEN_NX2_FRAMES_AHEAD=1, only run a frame ahead while the GPU keeps up. With
-            // the previous frame still on the GPU here, the GPU is the limit and running ahead
-            // gains nothing; and Splatoon Raiders, which reuses its command memory as if the GPU
-            // were at most a frame behind, rewrote command lists Eden had not read yet (misread
-            // commands, then crashes, with a slow GPU). Wait for this frame too then. Not when a
-            // suspended channel brought us here: this frame can't finish before the present
-            // returns.
-            const bool gpu_behind = frames_ahead == 1 && m_previous_fence_id < 192 &&
-                                    !system.Host1x().GetSyncpointManager().IsReadyGuest(
-                                        m_previous_fence_id, m_previous_fence_value);
-            WaitForFrame(m_previous_fence_id, m_previous_fence_value);
-            if (gpu_behind) {
-                WaitForFrame(~w[22], w[24]);
-            }
-        } else if (frames_ahead == 0) {
-            WaitForFrame(~w[22], w[24]);
-        }
+        auto& syncpoints = system.Host1x().GetSyncpointManager();
+        WaitForNx2Present(
+            wait_policy, {~w[22], w[24]}, {m_previous_fence_id, m_previous_fence_value},
+            [&](Nx2Fence fence, bool unless_gpu_waits) {
+                LOG_DEBUG(Service, "nx2:vi2 present #{} waits for ({}, {:#x}); now {:#x}",
+                          m_presents, fence.id, fence.value,
+                          fence.id < 192 ? syncpoints.GetGuestSyncpointValue(fence.id) : 0U);
+                return WaitForFrame(fence.id, fence.value, unless_gpu_waits);
+            },
+            [&](Nx2Fence fence) {
+                return fence.id >= 192 || syncpoints.IsReadyGuest(fence.id, fence.value);
+            });
         m_previous_fence_id = ~w[22];
         m_previous_fence_value = w[24];
+        if (const auto* process = ctx.GetThread().GetOwnerProcess()) {
+            UpdateFrameInterval(*process, entered);
+        }
         const auto waited = std::chrono::steady_clock::now();
         const auto pacing = PresentInterval(w[12], ctx.GetThread().GetOwnerProcess());
         // With this frame's fence reached, return before its deadline and release the buffer
@@ -1969,9 +1950,8 @@ private:
         // not with timestamp recorders, which record after the pacing as before. Single-core
         // keeps the blocking path and its tick-based speed limiter.
         const bool queueable =
-            system.IsMulticore() && frames_ahead == 0 && (w[18] & 0xf) == 0 &&
-            (~w[22] >= 192 ||
-             system.Host1x().GetSyncpointManager().IsReadyGuest(~w[22], w[24]));
+            system.IsMulticore() && wait_policy == Nx2PresentWait::ThisFrame && (w[18] & 0xf) == 0 &&
+            (~w[22] >= 192 || syncpoints.IsReadyGuest(~w[22], w[24]));
         std::optional<Nx2PresentReleases::Release> release;
         std::chrono::steady_clock::time_point hold_until{};
         if (queueable) {
@@ -2140,6 +2120,73 @@ private:
     // next vblank instead (title 4 ran at up to 160 fps, its timing and audio with it).
     Nx2PresentPacer m_present_pacer;
     u32 m_swap_word{};
+    Nx2FrameInterval::Controller m_frame_interval;
+    std::optional<u32> m_game_frame_interval; ///< The game's value while PhoenixEmu owns it
+    u32 m_frame_interval_presents{};
+    u32 m_frame_interval_at_two{};
+    u32 m_frame_interval_probes{};
+    bool m_frame_interval_locked{};
+
+    /// Hyrule Warriors with hyrule_dynamic_fps: 30 fps (the split-screen interval) while 60 can't
+    /// be held, so slowdowns don't slow the game down; with hyrule_30fps: always 30 fps. Hands the
+    /// game's own value back when both are off.
+    void UpdateFrameInterval(const Kernel::KProcess& process,
+                             std::chrono::steady_clock::time_point now) {
+        const u64 address = process.GetFrameIntervalAddress();
+        if (address == 0) {
+            return;
+        }
+        auto& memory = system.ApplicationMemory();
+        const u64 source = process.GetFrameIntervalSourceAddress();
+        const bool locked = Settings::values.hyrule_30fps.GetValue();
+        if (!locked && !Settings::values.hyrule_dynamic_fps.GetValue()) {
+            if (m_game_frame_interval) {
+                memory.Write32(source, *m_game_frame_interval);
+                memory.Write32(address, *m_game_frame_interval);
+                m_game_frame_interval.reset();
+                m_frame_interval = {};
+            }
+            m_frame_interval_locked = false;
+            return;
+        }
+        if (!m_game_frame_interval) {
+            m_game_frame_interval = memory.Read32(source);
+        }
+        if (locked) {
+            if (!std::exchange(m_frame_interval_locked, true)) {
+                LOG_INFO(Service, "Hyrule Warriors: 30 FPS mode");
+                m_frame_interval = {};
+            }
+            if (memory.Read32(address) != 2 || memory.Read32(source) != 2) {
+                memory.Write32(source, 2);
+                memory.Write32(address, 2);
+            }
+            return;
+        }
+        m_frame_interval_locked = false;
+        const u32 speed = Settings::values.use_speed_limit.GetValue() ? Settings::SpeedLimit() : 100;
+        const Nx2FrameInterval::Controller::Duration nominal{1000.0 / 60.0 * 100.0 /
+                                                             (speed == 0 ? 100 : speed)};
+        const u32 previous = m_frame_interval.Interval();
+        const u32 interval = m_frame_interval.Update(now, nominal);
+        if (interval != previous) {
+            LOG_DEBUG(Service, "nx2:vi2 present #{}: Hyrule Warriors frame interval {} -> {}",
+                      m_presents, previous, interval);
+            m_frame_interval_probes += previous == 2 ? 1 : 0;
+        }
+        m_frame_interval_at_two += interval == 2 ? 1 : 0;
+        if (++m_frame_interval_presents == 600) {
+            LOG_INFO(Service,
+                     "Hyrule Warriors dynamic FPS: {} of the last 600 presents at 30 fps, "
+                     "{} tries at 60",
+                     m_frame_interval_at_two, m_frame_interval_probes);
+            m_frame_interval_presents = m_frame_interval_at_two = m_frame_interval_probes = 0;
+        }
+        if (memory.Read32(address) != interval || memory.Read32(source) != interval) {
+            memory.Write32(source, interval);
+            memory.Write32(address, interval);
+        }
+    }
 
     struct FrameTrace {
         Common::DkbFrameTrace::RateLimit rate;
@@ -2217,10 +2264,17 @@ private:
                      "nx2:vi2 present #{} swap interval {} at {} Hz, FPS limit {} (word 12 = {:#x})",
                      m_presents, swap_interval, refresh_rate, fps_limit, timing);
         }
+        // EDEN_NX2_PRESENT_HZ=<rate>: hold presents to this rate instead of the game's vblank rate.
+        static const u32 forced_present_hz = [] {
+            const char* text = std::getenv("EDEN_NX2_PRESENT_HZ");
+            return text ? (std::max)(static_cast<u32>(std::strtoul(text, nullptr, 10)), 1U) : 0U;
+        }();
+        const u32 effective_swap = forced_present_hz != 0 ? 1U : swap_interval;
+        const u32 effective_refresh = forced_present_hz != 0 ? forced_present_hz : refresh_rate;
         const auto vblank_interval =
             timer_paced ? std::chrono::nanoseconds{0}
-                        : std::chrono::nanoseconds{100'000'000'000LL * swap_interval /
-                                                   refresh_rate /
+                        : std::chrono::nanoseconds{100'000'000'000LL * effective_swap /
+                                                   effective_refresh /
                                                    (speed_limited ? Settings::SpeedLimit() : 100)};
         const auto interval = PacedInterval(vblank_interval, fps_limit);
         if (trace) {
@@ -3119,6 +3173,7 @@ private:
         {
             std::scoped_lock lk{m_mutex};
             m_free.push_back(image);
+            m_registered.insert(image);
             if (release_fence) {
                 m_release_fences[image] = *release_fence;
             }
@@ -3174,6 +3229,7 @@ private:
         {
             std::scoped_lock lk{m_mutex};
             std::erase(m_free, image);
+            m_registered.erase(image);
             m_release_fences.erase(image);
         }
         TipcReplyWords(ctx, {});
@@ -3289,6 +3345,16 @@ private:
         return system.CoreTiming().GetPauseEndTime().count() / 1000;
     }
 
+    // A client holding more output images than this queues frames and shows each at its own
+    // time (Hyrule Warriors holds all of them): it keeps pace itself, so nothing is dropped.
+    static constexpr size_t MaxHeldForPacing = 2;
+
+    // Output images the client has acquired and not given back yet (m_mutex held).
+    size_t ClientHeldImages() const {
+        const size_t ours = m_free.size() + m_outputs.size();
+        return m_registered.size() > ours ? m_registered.size() - ours : 0;
+    }
+
     // Games such as Ocarina of Time show one decoded frame per frame they draw and never skip
     // one, while the movie's audio plays in real time: below the movie's frame rate the picture
     // falls further behind the sound. Drop decoded frames a later frame has already overtaken
@@ -3299,7 +3365,9 @@ private:
             return false;
         }
         const auto due = m_clock.Due(HostTimeUs(), PauseEndUs());
-        if (!due) {
+        const auto last_pts = m_clock.LastAcquiredPts();
+        if (!due || (last_pts && m_decoded.front().pts < *last_pts) ||
+            ClientHeldImages() > MaxHeldForPacing) {
             m_dropped_in_a_row = 0;
             return false;
         }
@@ -3439,10 +3507,10 @@ private:
                         (static_cast<s64>(frame.pts) - static_cast<s64>(m_stream_start->second));
                     LOG_INFO(Service,
                              "{} frame {} ({}x{}, pts {} us{}) in image {}, {} late dropped, "
-                             "{} ms behind",
+                             "{} ms behind, client holds {} of {} images",
                              GetServiceName(), m_frames_out, width, height, frame.pts,
                              frame.end ? ", end of stream" : "", image, m_frames_dropped,
-                             behind_us / 1000);
+                             behind_us / 1000, ClientHeldImages(), m_registered.size());
                 }
                 if (frame.end) {
                     m_stream_start.reset();
@@ -3717,6 +3785,7 @@ private:
     std::deque<u32> m_free;            ///< Output images, in the order the client acquires them
     std::map<u32, Fence> m_release_fences;
     std::deque<Output> m_outputs;      ///< Finished, for 213
+    std::set<u32> m_registered;        ///< Output images the client has registered
     Output m_last_output{};
     bool m_stream_ended{};             ///< End-of-stream frame handed out, nothing submitted since
     bool m_end_queued{};

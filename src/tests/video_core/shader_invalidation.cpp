@@ -23,7 +23,7 @@ struct ShaderCacheTestAccess {
         data->unique_hash = hash;
         cache.Register(std::move(data), address, size);
     }
-    static const ShaderInfo* Find(const ShaderCache& cache, VAddr address) {
+    static std::shared_ptr<const ShaderInfo> Find(const ShaderCache& cache, VAddr address) {
         return cache.TryGet(address);
     }
     static void RegisterNative(ShaderCache& cache, VAddr address, u64 hash, u64 key) {
@@ -35,19 +35,25 @@ struct ShaderCacheTestAccess {
         cache.Register(std::move(data), address, 0x100);
     }
     static void Reject(ShaderCache& cache, VAddr address) {
-        cache.rejected_native.emplace(address, std::make_exception_ptr(std::runtime_error{"rejected"}));
+        try {
+            throw std::runtime_error{"rejected"};
+        } catch (...) {
+            cache.RememberRejection(address, address, 0);
+        }
     }
-    static bool IsRejected(ShaderCache& cache, VAddr address) {
-        return cache.IsRejected(address);
+    static bool IsRejected(const ShaderCache& cache, VAddr address) {
+        return cache.rejected_native.contains(address);
     }
     static void Rethrow(ShaderCache& cache, VAddr address) {
-        cache.RethrowIfRejected(address);
+        if (const auto error = cache.LookupRejection(address, address, 0)) {
+            std::rethrow_exception(error);
+        }
     }
     static void RememberRejection(ShaderCache& cache, VAddr address) {
         try {
             throw std::runtime_error{"lowering failed"};
         } catch (...) {
-            cache.RememberRejection(address);
+            cache.RememberRejection(address, address, 0);
         }
     }
 };

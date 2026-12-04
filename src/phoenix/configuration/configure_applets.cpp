@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <QLabel>
 #include "common/settings.h"
 #include "core/core.h"
 #include "ui_configure_applets.h"
@@ -31,6 +32,14 @@ void ConfigureApplets::changeEvent(QEvent* event) {
 
 void ConfigureApplets::RetranslateUI() {
     ui->retranslateUi(this);
+    if (home_hint == nullptr) {
+        return;
+    }
+    home_hint->setText(
+        tr("Set HOME Menu to Custom frontend to use PhoenixEmu's Switch 2-inspired HOME Menu, "
+           "or launch it directly from Tools > Launch Applet or the Customize Panel. "
+           "The custom Switch 2 HOME Menu does not need firmware or decryption keys; games may "
+           "still require them."));
 }
 
 void ConfigureApplets::Setup(const ConfigurationShared::Builder& builder) {
@@ -72,6 +81,12 @@ void ConfigureApplets::Setup(const ConfigurationShared::Builder& builder) {
     for (const auto& [label, widget] : applets_hold) {
         library_applets_layout.addWidget(widget);
     }
+
+    home_hint = new QLabel(this);
+    home_hint->setWordWrap(true);
+    home_hint->setObjectName(QStringLiteral("AppletsHint"));
+    library_applets_layout.addWidget(home_hint);
+    RetranslateUI();
 }
 
 void ConfigureApplets::SetConfiguration() {}

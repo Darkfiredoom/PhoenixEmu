@@ -340,6 +340,9 @@ struct Values {
     // Play time
     Setting<bool> show_play_time{linkage, true, "show_play_time", Category::UiGameList};
 
+    Setting<bool> switch2_home_dark_theme{linkage, true, "switch2_home_dark_theme",
+                                          Category::UiGameList};
+
     // misc
     Setting<bool> show_fw_warning{linkage, true, "show_fw_warning", Category::Miscellaneous};
 

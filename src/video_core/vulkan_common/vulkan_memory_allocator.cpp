@@ -386,8 +386,8 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
         // Out of memory, that is the first place to take it from (an RX 5700 XT at 4K with
         // frame generation ran out and crashed with the recycler still holding its share).
         if (const u64 freed = vk::ImageRecycler::ReleaseNow(allocator); freed != 0) {
-            static u32 released_logged{};
-            if (released_logged++ < 16) {
+            static std::atomic<u32> released_logged{};
+            if (released_logged.fetch_add(1, std::memory_order_relaxed) < 16) {
                 LOG_WARNING(Render_Vulkan,
                             "Out of device memory: {} MiB of recycled images released",
                             freed >> 20);
@@ -398,8 +398,8 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge) {
         // Over the device memory budget (Switch 2 titles fill 8 GB cards): let the driver page
         // it out rather than failing the draw and aborting.
-        static u32 logged{};
-        if (logged++ < 32) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 32) {
             LOG_WARNING(Render_Vulkan,
                         "Image {}x{}x{} ({} levels, {} layers, format {}) is over the memory "
                         "budget; allocating it anyway",
@@ -419,8 +419,8 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
         host.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
         host.preferredFlags = 0;
         result = vmaCreateImage(allocator, &ci, &host, &handle, &allocation, &alloc_info);
-        static u32 host_logged{};
-        if (result == VK_SUCCESS && host_logged++ < 16) {
+        static std::atomic<u32> host_logged{};
+        if (result == VK_SUCCESS && host_logged.fetch_add(1, std::memory_order_relaxed) < 16) {
             LOG_WARNING(Render_Vulkan,
                         "Image {}x{}x{} ({} levels, {} layers, format {}) is out of device memory; "
                         "placed in host memory",
@@ -444,13 +444,14 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
     }
     if (result != VK_SUCCESS) {
         failed_images.fetch_add(1, std::memory_order_relaxed);
-        static u32 failed_logged{};
-        if (failed_logged == 0) {
+        static std::atomic<u32> failed_logged{};
+        const u32 failures = failed_logged.fetch_add(1, std::memory_order_relaxed);
+        if (failures == 0) {
             // What ran out: the device's heaps or the host's commit. Before the error line,
             // which is the one that reaches the log file when the session ends here.
             LogMemoryTrace(device);
         }
-        if (failed_logged++ < 32) {
+        if (failures < 32) {
             LOG_ERROR(Render_Vulkan, "Image {}x{}x{} ({} levels, {} layers, format {}) failed: {}",
                       ci.extent.width, ci.extent.height, ci.extent.depth, ci.mipLevels,
                       ci.arrayLayers, static_cast<u32>(ci.format), static_cast<int>(result));

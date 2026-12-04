@@ -117,7 +117,11 @@ struct Runtime {
         }
     }
     void CopyBuffer(Buffer* dst, Buffer& src, std::span<const VideoCommon::BufferCopy> copies,
-                    bool) {
+                    bool barrier) {
+        ++download_calls;
+        if (barrier) {
+            ++barriered_download_calls;
+        }
         for (const auto& copy : copies) {
             REQUIRE(copy.src_offset + copy.size <= src.bytes.size());
             REQUIRE(copy.dst_offset + copy.size <= dst->bytes.size());
@@ -193,8 +197,12 @@ struct Runtime {
         ++host_read_barriers;
         Finish();
     }
-    void PreCopyBarrier() {}
-    void PostCopyBarrier() {}
+    void PreCopyBarrier() {
+        ++pre_copy_barriers;
+    }
+    void PostCopyBarrier() {
+        ++post_copy_barriers;
+    }
     void BindUniformBuffer(Buffer&, u32, u32) {}
     std::span<u8> BindMappedUniformBuffer(size_t, u32, u32 size) {
         stream.resize(size);
@@ -202,7 +210,8 @@ struct Runtime {
     }
 
     u32 alignment{256};
-    u32 allocations{}, downloads{}, uploads{}, finishes{}, waits{};
+    u32 allocations{}, downloads{}, download_calls{}, uploads{}, finishes{}, waits{};
+    u32 pre_copy_barriers{}, post_copy_barriers{}, barriered_download_calls{};
     u32 host_read_barriers{}, host_read_waits{}, queued_host_reads{};
     u64 upload_bytes{}, waited_tick{};
     u64 submitted_tick{}, completed_tick{};
@@ -317,6 +326,7 @@ struct BufferCacheTestAccess {
         std::scoped_lock lock{cache.nx2_list_mutex};
         auto& entry = cache.nx2_list_pages[page];
         entry.draw_written = true;
+        entry.gpu_words.set();
         ++entry.writes;
     }
     static void Download(Cache& cache, std::span<const std::pair<DAddr, u64>> ranges) {
@@ -539,7 +549,8 @@ struct KeepFixture : EnvGate, BasicFixture<KeepRuntime, KeepCache> {
     static constexpr u32 UboSize = 0x100;
 
     explicit KeepFixture(const char* gate) : EnvGate{gate} {
-        state.memory_manager = &*memory;
+        state.memory_manager =
+            std::shared_ptr<Tegra::MemoryManager>(&*memory, [](Tegra::MemoryManager*) {});
         state.payload.emplace(system, *memory, state);
         channel.emplace(state);
         sizes[0][0] = UboSize;
@@ -626,16 +637,16 @@ TEST_CASE("Storage binding cache preserves native and table size policies", "[bu
     f.memory->Map(base, 0x10000000, 80 << 20, Tegra::PTEKind::PITCH, true);
     f.Descriptor(base, 256);
     REQUIRE(f.Bind().size == 4096);
-    REQUIRE(f.Bind(false, true).size == 8 << 20);
-    REQUIRE(f.Bind(false, true, false, true).size == 8 << 20);
-    REQUIRE(f.Bind(true, true, false, true).size == 8 << 20);
+    REQUIRE(f.Bind(false, true).size == 16 << 20);
+    REQUIRE(f.Bind(false, true, false, true).size == 16 << 20);
+    REQUIRE(f.Bind(true, true, false, true).size == 16 << 20);
     REQUIRE(f.Bind(false, false, true).size == 80 << 20);
     f.Descriptor(base, 40 << 20);
     REQUIRE(f.Bind(false, true, false, true).size == 40 << 20);
-    REQUIRE(f.Bind(true, true, false, true).size == 8 << 20);
-    REQUIRE(f.Bind(false, true).size == 8 << 20);
+    REQUIRE(f.Bind(true, true, false, true).size == 40 << 20);
+    REQUIRE(f.Bind(false, true).size == 16 << 20);
     f.Descriptor(base, 100 << 20);
-    REQUIRE(f.Bind(false, true, false, true).size == 8 << 20);
+    REQUIRE(f.Bind(false, true, false, true).size == 16 << 20);
     f.Descriptor(base, 256);
     REQUIRE(f.Bind(true, false, true).size == 256);
     f.Descriptor(base, (1ULL << 32) | 256);
@@ -1007,7 +1018,8 @@ TEST_CASE("Native uniform banks upload directly without overwriting GPU-owned by
     Fixture f;
     f.memory->EnableNativeTiling();
     Tegra::Control::ChannelState state{0};
-    state.memory_manager = &*f.memory;
+    state.memory_manager =
+        std::shared_ptr<Tegra::MemoryManager>(&*f.memory, [](Tegra::MemoryManager*) {});
     state.payload.emplace(f.system, *f.memory, state);
     VideoCommon::BufferCacheChannelInfo channel{state};
     VideoCommon::UniformBufferSizes sizes{};
@@ -1037,7 +1049,8 @@ TEST_CASE("Native uniform uploads stop at holes and keep unaligned bank boundari
     Fixture f;
     f.memory->EnableNativeTiling();
     Tegra::Control::ChannelState state{0};
-    state.memory_manager = &*f.memory;
+    state.memory_manager =
+        std::shared_ptr<Tegra::MemoryManager>(&*f.memory, [](Tegra::MemoryManager*) {});
     state.payload.emplace(f.system, *f.memory, state);
     VideoCommon::BufferCacheChannelInfo channel{state};
     VideoCommon::UniformBufferSizes sizes{};
@@ -1122,6 +1135,76 @@ TEST_CASE("Read downloads stay GPU-modified until the reading thread writes them
     REQUIRE(f.cache->GetFlushArea(0x20800, 4)->preemtive);
     f.cache->FinishReadDownloads(0x20000, 0x2000);
     REQUIRE(f.runtime.host_read_waits == 1);
+}
+
+TEST_CASE("The fence thread writes only the read downloads the host GPU has run",
+          "[buffer_ports]") {
+    Fixture f;
+    const auto id = Access::Add(*f.cache, 0x20000, 0x10000);
+    std::ranges::fill(Access::Get(*f.cache, id).bytes, 0x12);
+    Access::Dirty(*f.cache, 0x20000, 0x1000);
+    f.cache->DownloadMemoryForRead(0x20000, 0x1000);
+    REQUIRE(VideoCore::g_read_downloads == 1);
+    REQUIRE(f.runtime.host_read_waits == 0);
+
+    VideoCore::AsyncReadback::t_finished_reads_only = true;
+    f.cache->FinishReadDownloads(0x20000, 0x1000);
+    VideoCore::AsyncReadback::t_finished_reads_only = false;
+    REQUIRE(f.runtime.host_read_waits == 0);
+    REQUIRE(VideoCore::g_read_downloads == 1);
+    REQUIRE(Access::Pending(*f.cache, 0x20000, 0x1000));
+    REQUIRE(f.bytes[0x10000] == 0);
+
+    // Its reader still waits for it and writes the bytes.
+    f.cache->FinishReadDownloads(0x20000, 0x1000);
+    REQUIRE(f.runtime.host_read_waits == 1);
+    REQUIRE(VideoCore::g_read_downloads == 0);
+    REQUIRE(f.bytes[0x10000] == 0x12);
+    REQUIRE_FALSE(Access::Pending(*f.cache, 0x20000, 0x1000));
+
+    // A download the host GPU has run is written by the fence thread without a wait.
+    Access::Dirty(*f.cache, 0x20000, 0x1000);
+    f.cache->DownloadMemoryForRead(0x20000, 0x1000);
+    REQUIRE(VideoCore::g_read_downloads == 1);
+    f.runtime.Complete(f.runtime.submitted_tick);
+    VideoCore::AsyncReadback::t_finished_reads_only = true;
+    f.cache->FinishReadDownloads(0x20000, 0x1000);
+    VideoCore::AsyncReadback::t_finished_reads_only = false;
+    REQUIRE(f.runtime.host_read_waits == 1);
+    REQUIRE(VideoCore::g_read_downloads == 0);
+    REQUIRE(f.bytes[0x10000] == 0x12);
+}
+
+TEST_CASE("A batch of command list page copies takes one barrier pair", "[buffer_ports]") {
+    constexpr std::array<DAddr, 4> Pages{0x20000, 0x21000, 0x22000, 0x23000};
+    struct AmpereScope {
+        AmpereScope() : previous{Tegra::g_nx2_ampere.exchange(true)} {}
+        ~AmpereScope() {
+            Tegra::g_nx2_ampere.store(previous);
+        }
+        bool previous;
+    } ampere;
+    Fixture f;
+    Tegra::Nx2ClearGpuWrittenPages();
+    for (const DAddr page : Pages) {
+        Tegra::Nx2MarkCommandListPage(page);
+    }
+    const auto id = Access::Add(*f.cache, 0x20000, 0x10000);
+    f.cache->Nx2CollectListCopies(true);
+    for (const DAddr page : Pages) {
+        Access::ListWrite(*f.cache, id, page + 0x100, 0x100);
+    }
+    f.runtime.download_calls = 0;
+    f.runtime.barriered_download_calls = 0;
+    f.runtime.pre_copy_barriers = 0;
+    f.runtime.post_copy_barriers = 0;
+    REQUIRE(f.cache->Nx2CopyListPages(f.runtime.CurrentTick()));
+    f.cache->Nx2CollectListCopies(false);
+    REQUIRE(f.runtime.download_calls == Pages.size());
+    REQUIRE(f.runtime.barriered_download_calls == 0);
+    REQUIRE(f.runtime.pre_copy_barriers == 1);
+    REQUIRE(f.runtime.post_copy_barriers == 1);
+    Tegra::Nx2ClearGpuWrittenPages();
 }
 
 TEST_CASE("Read downloads keep CPU writes made while they were on their way", "[buffer_ports]") {

@@ -383,7 +383,8 @@ private:
     void KeepImageDescriptors(size_t stage, size_t first_entry);
 
     bool ConfigureDraw(const RescalingPushConstant& rescaling,
-                       const RenderAreaPushConstant& render_are);
+                       const RenderAreaPushConstant& render_are, bool is_indexed,
+                       bool use_generated_indices, u64 geometry_tick);
 
     /// `fragment_workers`: builds the fragment library of a fast-linked pipeline while the
     /// calling thread builds the vertex one (null: the pipeline is built whole).

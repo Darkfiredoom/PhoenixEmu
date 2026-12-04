@@ -28,6 +28,7 @@
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
+#include "core/hle/service/nx2_frame_interval.h"
 #include "core/loader/nso.h"
 #include "core/memory.h"
 
@@ -351,6 +352,119 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
     }
 
+    // Hyrule Warriors' frame interval (nx2_frame_interval.h). Its only copy into the global is
+    //   adrp x9, got; ...; ldr x9, [x9, #got]; ...; adrp x8, global; add x8, x8, #global;
+    //   ldr w19, [x9]; str w19, [x8]
+    // Nothing is patched; the present path writes both words with hyrule_dynamic_fps or
+    // hyrule_30fps.
+    u64 frame_interval_offset = 0;
+    u64 frame_interval_source_offset = 0;
+    if (name == "main" &&
+        process.GetProgramId() == Service::Nx2FrameInterval::HyruleWarriorsProgramId) {
+        const auto& text = nso_header.segments[0];
+        const u8* const image = codeset.memory.data() + module_start;
+        const u64 image_end = codeset.memory.size() - module_start;
+        const auto word = [image](u64 offset) {
+            u32 value;
+            std::memcpy(&value, image + offset, sizeof(value));
+            return value;
+        };
+        const auto adrp_page = [](u64 pc, u32 insn) {
+            s64 pages = static_cast<s64>((((insn >> 5) & 0x7FFFF) << 2) | ((insn >> 29) & 3));
+            if (pages & (s64{1} << 20)) {
+                pages -= s64{1} << 21;
+            }
+            return (pc & ~u64{0xFFF}) + static_cast<u64>(pages * 0x1000);
+        };
+        size_t matches = 0;
+        for (u64 pc = text.location + 32; pc + 8 <= text.location + text.size; pc += 4) {
+            if (word(pc) != 0xB9400133 || word(pc + 4) != 0xB9000113) { // ldr w19, [x9]; str w19, [x8]
+                continue;
+            }
+            const u32 adrp_global = word(pc - 8);
+            const u32 add_global = word(pc - 4);
+            const u32 adrp_got = word(pc - 32);
+            const u32 ldr_got = word(pc - 24);
+            if ((adrp_global & 0x9F00001F) != 0x90000008 || (add_global & 0xFFC003FF) != 0x91000108 ||
+                (adrp_got & 0x9F00001F) != 0x90000009 || (ldr_got & 0xFFC003FF) != 0xF9400129) {
+                continue;
+            }
+            ++matches;
+            frame_interval_offset = adrp_page(pc - 8, adrp_global) + ((add_global >> 10) & 0xFFF);
+            const u64 got = adrp_page(pc - 32, adrp_got) + ((ldr_got >> 10) & 0xFFF) * 8;
+            frame_interval_source_offset = 0;
+            if (got + sizeof(u64) <= image_end) {
+                // Not relocated yet: the entry still holds the module-relative address.
+                std::memcpy(&frame_interval_source_offset, image + got, sizeof(u64));
+            }
+        }
+        if (matches == 1 && frame_interval_offset + sizeof(u32) <= image_end &&
+            frame_interval_source_offset != 0 &&
+            frame_interval_source_offset + sizeof(u32) <= image_end) {
+            LOG_INFO(Loader, "Hyrule Warriors frame interval at main+{:#x} (from main+{:#x})",
+                     frame_interval_offset, frame_interval_source_offset);
+        } else {
+            LOG_WARNING(Loader, "Hyrule Warriors frame interval not found ({} matches)", matches);
+            frame_interval_offset = frame_interval_source_offset = 0;
+        }
+    }
+
+    // Donkey Kong Bananza has no vblank-mode selector like Mario Kart World. Its frame rate
+    // controller calls nn::vi::SetLayerExtendedSwapInterval(layer, 1, fps) from two sites; forcing
+    // fps = 30 there locks the game to 30. Sites are found by their code (same in base and 458752):
+    //   A: ldr x0,[x19,#0x180]; mov w1,#1; ldr w2,[x19,#0xE0]; bl   (patch the ldr w2)
+    //   B: ldr x0,[x0,#0x180];  mov w1,#1; mov w2,w19;          bl   (patch the mov w2)
+    if (Settings::values.dk_30fps.GetValue() && name == "main" &&
+        process.GetProgramId() == 0x040074A01BF12000ULL) {
+        const auto& text = nso_header.segments[0];
+        u8* const code = codeset.memory.data() + module_start + text.location;
+        const size_t count = text.size / sizeof(u32);
+        const auto word = [code](size_t index) {
+            u32 value;
+            std::memcpy(&value, code + index * sizeof(u32), sizeof(value));
+            return value;
+        };
+        size_t site_a = 0, site_b = 0, matches_a = 0, matches_b = 0;
+        for (size_t i = 0; i + 3 < count; ++i) {
+            if ((word(i + 3) & 0xFC000000) != 0x94000000 || word(i + 1) != 0x52800021) {
+                continue; // bl, mov w1,#1
+            }
+            if (word(i) == 0xF940C260 && word(i + 2) == 0xB940E262) {
+                site_a = i + 2;
+                ++matches_a;
+            } else if (word(i) == 0xF940C000 && word(i + 2) == 0x2A1303E2) {
+                site_b = i + 2;
+                ++matches_b;
+            }
+        }
+        // The controller's own dynamic divisor (vblanks per frame, 1..3) drives the present interval.
+        // Pin it: mov w8,#60; ldr w9,[x20,#0x24]; str w21,[x20,#0x40]; sdiv w8,w8,w21 -> w21=2, w8=30.
+        size_t site_div = 0, matches_div = 0;
+        for (size_t i = 0; i + 4 < count; ++i) {
+            if (word(i) == 0x52800788 && word(i + 1) == 0xB9402689 && word(i + 2) == 0xB9004295 &&
+                word(i + 3) == 0x1AD50D08 && word(i + 4) == 0x2A0803E1) {
+                site_div = i;
+                ++matches_div;
+            }
+        }
+        if (matches_a == 1 && matches_b == 1 && matches_div == 1) {
+            constexpr u32 Mov30 = 0x528003C2;   // mov w2, #30
+            constexpr u32 MovDiv2 = 0x52800055; // mov w21, #2
+            constexpr u32 MovFps30 = 0x528003C8; // mov w8, #30
+            std::memcpy(code + site_a * sizeof(u32), &Mov30, sizeof(Mov30));
+            std::memcpy(code + site_b * sizeof(u32), &Mov30, sizeof(Mov30));
+            std::memcpy(code + site_div * sizeof(u32), &MovDiv2, sizeof(MovDiv2));
+            std::memcpy(code + (site_div + 3) * sizeof(u32), &MovFps30, sizeof(MovFps30));
+            LOG_INFO(Loader,
+                     "Donkey Kong Bananza: 30 FPS lock on (main+{:#x}, main+{:#x}, main+{:#x})",
+                     text.location + site_a * sizeof(u32), text.location + site_b * sizeof(u32),
+                     text.location + site_div * sizeof(u32));
+        } else {
+            LOG_WARNING(Loader, "Donkey Kong Bananza: 30 FPS lock not applied ({}/{}/{} matches)",
+                        matches_a, matches_b, matches_div);
+        }
+    }
+
 #ifdef HAS_NCE
     // If we are computing the process code layout and using nce backend, patch.
     const auto& code = codeset.CodeSegment();
@@ -435,6 +549,10 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
     }
     LOG_INFO(Loader, "Module {} loaded at {:#x} (size {:#x})", nso_file.GetName(), load_base, image_size);
+    if (frame_interval_offset != 0) {
+        process.SetFrameIntervalAddresses(load_base + module_start + frame_interval_offset,
+                                          load_base + module_start + frame_interval_source_offset);
+    }
     process.LoadModule(system.Kernel(), std::move(codeset), load_base);
     if (name == "main" && process.GetProgramId() == Settings::MarioKartWorldProgramId) {
         process.SetMkwDynamicFpsPatchApplied(mkw_dynamic_fps_patch_applied);

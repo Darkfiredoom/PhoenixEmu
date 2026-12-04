@@ -10,8 +10,9 @@
 #include "phoenix/configuration/configuration_shared.h"
 
 class QCheckBox;
-class QLineEdit;
 class QDateTimeEdit;
+class QLabel;
+class QLineEdit;
 namespace Core {
 class System;
 }
@@ -42,6 +43,7 @@ private:
     void Setup(const ConfigurationShared::Builder& builder);
 
     std::vector<std::function<void(bool)>> apply_funcs{};
+    QLabel* home_hint = nullptr;
 
     std::unique_ptr<Ui::ConfigureApplets> ui;
     bool enabled = false;

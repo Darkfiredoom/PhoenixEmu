@@ -35,6 +35,9 @@ add_executable(phoenix
     applets/qt_controller.ui
     applets/qt_error.cpp
     applets/qt_error.h
+    applets/home_menu_navigation.h
+    applets/qt_home_menu.cpp
+    applets/qt_home_menu.h
     applets/qt_profile_select.cpp
     applets/qt_profile_select.h
     applets/qt_software_keyboard.cpp

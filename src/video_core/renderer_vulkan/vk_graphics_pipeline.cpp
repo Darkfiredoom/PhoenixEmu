@@ -1201,16 +1201,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     if (IsBuilt() && (!pipeline || build->Failed())) {
         return false;
     }
-    if (scheduler.CurrentTick() != geometry_tick) {
-        const BufferArena::SideScope side;
-        buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
-        if (buffer_cache.any_buffer_uploaded) {
-            buffer_cache.runtime.PostCopyBarrier();
-            buffer_cache.any_buffer_uploaded = false;
-        }
-    }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
-    return ConfigureDraw(rescaling, render_area);
+    return ConfigureDraw(rescaling, render_area, is_indexed, use_generated_indices, geometry_tick);
 }
 
 bool GraphicsPipeline::DeltaImagesChange() const noexcept {
@@ -1387,16 +1379,8 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed, bool use_generated_indice
     if (IsBuilt() && (!pipeline || build->Failed())) {
         return false;
     }
-    if (scheduler.CurrentTick() != geometry_tick) {
-        const BufferArena::SideScope side;
-        buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
-        if (buffer_cache.any_buffer_uploaded) {
-            buffer_cache.runtime.PostCopyBarrier();
-            buffer_cache.any_buffer_uploaded = false;
-        }
-    }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
-    return ConfigureDraw(rescaling, render_area);
+    return ConfigureDraw(rescaling, render_area, is_indexed, use_generated_indices, geometry_tick);
 }
 
 void GraphicsPipeline::KeepImageDescriptors(size_t stage, size_t first_entry) {
@@ -1412,7 +1396,8 @@ void GraphicsPipeline::KeepImageDescriptors(size_t stage, size_t first_entry) {
 /// and bindings. Returns false, and the draw is skipped, when the queued descriptor count does not
 /// match the pipeline or no descriptor memory can be reserved.
 bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
-                                     const RenderAreaPushConstant& render_area) {
+                                     const RenderAreaPushConstant& render_area, bool is_indexed,
+                                     bool use_generated_indices, u64 geometry_tick) {
     if (guest_descriptor_queue.HasRejectedTexelBuffer()) {
         return false;
     }
@@ -1454,6 +1439,15 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             last_descriptor_buffer_chunk = alloc.chunk;
             last_descriptor_buffer_generation = alloc.generation;
             last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
+        }
+    }
+
+    if (scheduler.CurrentTick() != geometry_tick) {
+        const BufferArena::SideScope side;
+        buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
+        if (buffer_cache.any_buffer_uploaded) {
+            buffer_cache.runtime.PostCopyBarrier();
+            buffer_cache.any_buffer_uploaded = false;
         }
     }
 
@@ -1631,6 +1625,15 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                         num_descriptor_entries * sizeof(DescriptorUpdateEntry)) != 0;
         if (update_descriptors) {
             last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
+        }
+    }
+
+    if (scheduler.CurrentTick() != geometry_tick) {
+        const BufferArena::SideScope side;
+        buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
+        if (buffer_cache.any_buffer_uploaded) {
+            buffer_cache.runtime.PostCopyBarrier();
+            buffer_cache.any_buffer_uploaded = false;
         }
     }
     scheduler.Record([this, descriptor_data, bind_pipeline, update_descriptors,

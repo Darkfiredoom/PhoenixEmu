@@ -380,7 +380,7 @@ void AlbumDialog::Reload() {
                 reader.setScaledSize(capture.resolution.scaled(QSize(400, 400), Qt::KeepAspectRatio));
             }
             capture.thumbnail = QPixmap::fromImageReader(&reader);
-            GameOf(capture.program_id);
+            (void)GameOf(capture.program_id);
             m_captures.push_back(std::move(capture));
         }
     }

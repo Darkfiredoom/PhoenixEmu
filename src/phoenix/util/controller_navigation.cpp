@@ -1,12 +1,17 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <QWidget>
+
 #include "common/settings_input.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
+#include "phoenix/applets/home_menu_navigation.h"
 #include "phoenix/util/controller_navigation.h"
 
-ControllerNavigation::ControllerNavigation(Core::HID::HIDCore& hid_core, QWidget* parent) {
+ControllerNavigation::ControllerNavigation(Core::HID::HIDCore& hid_core, QWidget* parent,
+                                           bool home_menu_controls_)
+    : QObject(parent), home_menu_controls{home_menu_controls_} {
     player1_controller = hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
     handheld_controller = hid_core.GetEmulatedController(Core::HID::NpadIdType::Handheld);
     Core::HID::ControllerUpdateCallback engine_callback{
@@ -78,10 +83,40 @@ void ControllerNavigation::ControllerUpdateButton() {
         TriggerButton(Settings::NativeButton::DLeft, Qt::Key_Left);
         TriggerButton(Settings::NativeButton::DRight, Qt::Key_Right);
         TriggerButton(Settings::NativeButton::DUp, Qt::Key_Up);
-        TriggerButton(Settings::NativeButton::Home, Qt::Key_F10);
-        TriggerButton(Settings::NativeButton::L, Qt::Key_PageUp);
-        TriggerButton(Settings::NativeButton::R, Qt::Key_PageDown);
-        TriggerButton(Settings::NativeButton::Plus, Qt::Key_F11);
+        if (home_menu_controls) {
+            for (const auto button :
+                 {Settings::NativeButton::X, Settings::NativeButton::Y, Settings::NativeButton::L,
+                  Settings::NativeButton::R, Settings::NativeButton::Plus,
+                  Settings::NativeButton::Minus}) {
+                switch (HomeMenuNavigation::ButtonAction(button)) {
+                case HomeMenuNavigation::Action::Options:
+                    TriggerButton(button, Qt::Key_X);
+                    break;
+                case HomeMenuNavigation::Action::Style:
+                    TriggerButton(button, Qt::Key_Y);
+                    break;
+                case HomeMenuNavigation::Action::PreviousCategory:
+                    TriggerButton(button, Qt::Key_BracketLeft);
+                    break;
+                case HomeMenuNavigation::Action::NextCategory:
+                    TriggerButton(button, Qt::Key_BracketRight);
+                    break;
+                case HomeMenuNavigation::Action::Theme:
+                    TriggerButton(button, Qt::Key_T);
+                    break;
+                case HomeMenuNavigation::Action::Favorite:
+                    TriggerButton(button, Qt::Key_F);
+                    break;
+                case HomeMenuNavigation::Action::None:
+                    break;
+                }
+            }
+        } else {
+            TriggerButton(Settings::NativeButton::Home, Qt::Key_F10);
+            TriggerButton(Settings::NativeButton::L, Qt::Key_PageUp);
+            TriggerButton(Settings::NativeButton::R, Qt::Key_PageDown);
+            TriggerButton(Settings::NativeButton::Plus, Qt::Key_F11);
+        }
         break;
     case Core::HID::NpadStyleIndex::JoyconLeft:
         TriggerButton(Settings::NativeButton::DDown, Qt::Key_Enter);
@@ -99,7 +134,7 @@ void ControllerNavigation::ControllerUpdateButton() {
 void ControllerNavigation::ControllerUpdateStick() {
     const auto controller_type = player1_controller->GetNpadStyleIndex();
     const auto& player1_sticks = player1_controller->GetSticksValues();
-    const auto& handheld_sticks = player1_controller->GetSticksValues();
+    const auto& handheld_sticks = handheld_controller->GetSticksValues();
     bool update = false;
 
     for (std::size_t i = 0; i < player1_sticks.size(); ++i) {

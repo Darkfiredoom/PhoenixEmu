@@ -187,13 +187,12 @@ public:
         : ServiceFramework{system_, "nx2:syncpt"}, m_context{system_, "nx2:syncpt"} {
         RegisterHandlersTipc({
             {0, &INx2SyncptSession::Handshake, "Handshake"},
-            {1, &INx2SyncptSession::GetCount, "GetCount (guessed)"},
-            {22, &INx2SyncptSession::GetSlotEvent, "GetSlotEvent (guessed)"},
+            {1, &INx2SyncptSession::GetCount, "GetEventSlotCount"},
+            {22, &INx2SyncptSession::GetSlotEvent, "GetSyncPointEvent"},
             {103, &INx2SyncptSession::QueryCounter, "QueryCounter"},
-            {201, &INx2SyncptSession::RequestSlotEvent, "RequestSlotEvent (guessed)"},
-            {202, &INx2SyncptSession::CancelSlotEvent, "CancelSlotEvent (guessed)"},
-            // Firmware commands without a known meaning: zeroed replies.
-            {21, &INx2SyncptSession::StubReplyZeroed, "Unknown21"},
+            {201, &INx2SyncptSession::RequestSlotEvent, "RequestSyncPointEvent"},
+            {202, &INx2SyncptSession::CancelSlotEvent, "CancelSyncPointEvent"},
+            {21, &INx2SyncptSession::ReplySuccess, "ReserveEventSlots"},
         });
     }
 
@@ -216,6 +215,10 @@ private:
     // Newer SDKs (title 1) open with TIPC 0(u64 token) and abort unless the reply echoes it.
     void Handshake(HLERequestContext& ctx) {
         TipcHandshake(ctx, "nx2:syncpt");
+    }
+
+    void ReplySuccess(HLERequestContext& ctx) {
+        TipcReplyWords(ctx, {});
     }
 
     void GetCount(HLERequestContext& ctx) {
@@ -1792,9 +1795,9 @@ public:
           m_objects{std::move(objects_)} {
         RegisterHandlersTipc({
             {0, &INx2Vi2Session::Handshake, "Handshake"},
-            {1, &INx2Vi2Session::ReturnOne, "Unknown1"},
-            {3, &INx2Vi2Session::ReturnOne, "GetDisplayCount (guessed)"},
-            {5, &INx2Vi2Session::GetTimestampRecorderCount, "GetTimestampRecorderCount (guessed)"},
+            {1, &INx2Vi2Session::ReturnOne, "GetNotificationCount"},
+            {3, &INx2Vi2Session::ReturnOne, "GetNativeEventCount"},
+            {5, &INx2Vi2Session::GetTimestampRecorderCount, "GetTimestampRecorderCount"},
             {11, &INx2Vi2Session::ReturnEvent, "Unknown11"},
             {31, &INx2Vi2Session::AcquireNativeEvent, "AcquireNativeEvent"},
             {32, &INx2Vi2Session::DuplicateNativeEvent, "DuplicateNativeEvent"},
@@ -1822,21 +1825,21 @@ public:
             {229, &INx2Vi2Session::PresentClientBuffer, "PresentClientBuffer"},
             // Firmware commands without a known meaning: zeroed replies.
             {13, &INx2Vi2Session::StubReplyZeroed, "Unknown13"},
-            {51, &INx2Vi2Session::StubReplyZeroed, "Unknown51"},
+            {51, &INx2Vi2Session::ReplySuccess, "ReserveTimestampRecorders"},
             {101, &INx2Vi2Session::StubReplyZeroed, "Unknown101"},
             {102, &INx2Vi2Session::StubReplyZeroed, "Unknown102"},
             {107, &INx2Vi2Session::StubReplyZeroed, "Unknown107"},
             {108, &INx2Vi2Session::StubReplyZeroed, "Unknown108"},
-            {111, &INx2Vi2Session::StubReplyZeroed, "Unknown111"},
-            {112, &INx2Vi2Session::StubReplyZeroed, "Unknown112"},
+            {111, &INx2Vi2Session::ReplySuccess, "SetEndpointLayer"},
+            {112, &INx2Vi2Session::ReplySuccess, "ClearEndpointLayer"},
             {113, &INx2Vi2Session::StubReplyZeroed, "Unknown113"},
             {201, &INx2Vi2Session::StubReplyZeroed, "Unknown201"},
             {202, &INx2Vi2Session::StubReplyZeroed, "Unknown202"},
             {230, &INx2Vi2Session::StubReplyZeroed, "Unknown230"},
             {231, &INx2Vi2Session::StubReplyZeroed, "Unknown231"},
             {232, &INx2Vi2Session::StubReplyZeroed, "Unknown232"},
-            {251, &INx2Vi2Session::StubReplyZeroed, "Unknown251"},
-            {252, &INx2Vi2Session::StubReplyZeroed, "Unknown252"},
+            {251, &INx2Vi2Session::ReplySuccess, "AttachLayerToEndpoint"},
+            {252, &INx2Vi2Session::ReplySuccess, "DetachLayerFromEndpoint"},
             {261, &INx2Vi2Session::StubReplyZeroed, "Unknown261"},
             {262, &INx2Vi2Session::StubReplyZeroed, "Unknown262"},
             {263, &INx2Vi2Session::StubReplyZeroed, "Unknown263"},
@@ -1849,9 +1852,9 @@ public:
             {270, &INx2Vi2Session::StubReplyZeroed, "Unknown270"},
             {271, &INx2Vi2Session::StubReplyZeroed, "Unknown271"},
             {272, &INx2Vi2Session::StubReplyZeroed, "Unknown272"},
-            {301, &INx2Vi2Session::StubReplyZeroed, "Unknown301"},
+            {301, &INx2Vi2Session::ReplySuccess, "SetDisplayRefreshRateCapability"},
             {302, &INx2Vi2Session::StubReplyZeroed, "Unknown302"},
-            {351, &INx2Vi2Session::StubReplyZeroed, "Unknown351"},
+            {351, &INx2Vi2Session::ReplySuccess, "ApplyLayerPendingState"},
             {352, &INx2Vi2Session::StubReplyZeroed, "Unknown352"},
             {353, &INx2Vi2Session::StubReplyZeroed, "Unknown353"},
             {354, &INx2Vi2Session::StubReplyZeroed, "Unknown354"},
@@ -1882,6 +1885,10 @@ public:
 private:
     void Handshake(HLERequestContext& ctx) {
         TipcHandshake(ctx, "nx2:vi2");
+    }
+
+    void ReplySuccess(HLERequestContext& ctx) {
+        TipcReplyWords(ctx, {});
     }
 
     // 229(u64 client token, u32 slot, u32 image, ...fences): result, u64 mask of buffer slots the
@@ -1925,7 +1932,8 @@ private:
         constexpr u64 OcarinaOfTimeProgramId = 0x0400486024DEC000ULL;
         int frames_ahead = frames_ahead_setting;
         const u64 app_program_id = system.GetApplicationProcessProgramID();
-        if (frames_ahead == -1 && app_program_id == DonkeyKongBananzaProgramId) {
+        if (frames_ahead == -1 &&
+            (app_program_id == DonkeyKongBananzaProgramId || app_program_id == Settings::SplatoonRaidersProgramId)) {
             frames_ahead = 0;
         } else if (frames_ahead == -1 && app_program_id == OcarinaOfTimeProgramId) {
             frames_ahead = 1;
@@ -3728,9 +3736,9 @@ public:
             {4, &INx2GraphicsSystemSession::Stub, "Boot (Switch 2, guessed)"},
             {5, &INx2GraphicsSystemSession::Stub, "Unknown5"},
             {101, &INx2GraphicsSystemSession::Stub, "Unknown101"},
-            {202, &INx2GraphicsSystemSession::OpenSyncptSession, "OpenSyncptSession (guessed)"},
-            {204, &INx2GraphicsSystemSession::AttachSyncptMemory, "AttachSyncptMemory (guessed)"},
-            {305, &INx2GraphicsSystemSession::OpenViSession, "OpenViSession (guessed)"},
+            {202, &INx2GraphicsSystemSession::OpenSyncptSession, "OpenSyncptSession"},
+            {204, &INx2GraphicsSystemSession::AttachSyncptMemory, "AttachSyncptMemory"},
+            {305, &INx2GraphicsSystemSession::OpenViSession, "OpenViSession"},
             {497, &INx2GraphicsSystemSession::OpenGpuSession, "OpenGpuSession (guessed)"},
             {111, &INx2GraphicsSystemSession::CreateNativeMemory, "CreateNativeMemory"},
             {112, &INx2GraphicsSystemSession::DestroyNativeMemory, "DestroyNativeMemory"},
@@ -3758,8 +3766,8 @@ public:
             {906, &INx2GraphicsSystemSession::OpenVideoSession, "OpenVideoDecoderSessionWithVersion"},
             {1001, &INx2GraphicsSystemSession::Stub, "VideoInitialize2 (guessed)"},
             {1002, &INx2GraphicsSystemSession::OpenVideoSession, "OpenVideoDecoderSession2 (guessed)"},
-            {601, &INx2GraphicsSystemSession::Stub, "CameraInitialize (guessed)"},
-            {602, &INx2GraphicsSystemSession::OpenCameraSession, "OpenCameraContext (guessed)"},
+            {601, &INx2GraphicsSystemSession::Stub, "CameraInitialize"},
+            {602, &INx2GraphicsSystemSession::OpenCameraSession, "OpenCameraContext"},
             {1201, &INx2GraphicsSystemSession::Stub, "ChatInitialize (guessed)"},
             {1202, &INx2GraphicsSystemSession::OpenChatSession, "OpenChatSession (guessed)"},
             // Same request as 429: nn::chat::gsv::CreateImagePool (GameChat camera images).
@@ -3817,7 +3825,7 @@ public:
             {468, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown468"},
             {493, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown493"},
             {494, &INx2GraphicsSystemSession::CheckPermission, "CheckPermission494"},
-            {603, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown603"},
+            {603, &INx2GraphicsSystemSession::ReplySuccess, "CameraFinalize"},
             {612, &INx2GraphicsSystemSession::DestroyNativeImage, "DestroyFeatureImagePool612"},
             {613, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown613"},
             {614, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown614"},
@@ -3832,7 +3840,7 @@ public:
             {814, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown814"},
             {861, &INx2GraphicsSystemSession::GetCpuImageDescriptor, "GetFeatureCpuImageDescriptor861"},
             {891, &INx2GraphicsSystemSession::CalculateChatImagePoolSize, "CalculateFeatureImagePoolSize891"},
-            {1003, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown1003"},
+            {1003, &INx2GraphicsSystemSession::ReplySuccess, "VideoFinalize2"},
             {1011, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown1011"},
             {1012, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown1012"},
             {1091, &INx2GraphicsSystemSession::StubReplyZeroed, "Unknown1091"},
@@ -3926,6 +3934,10 @@ private:
         }
         const u32 desc = cmd_buf[2];
         return 3 + ((desc & 1) ? 2 : 0) + ((desc >> 1) & 0xF) + ((desc >> 5) & 0xF);
+    }
+
+    void ReplySuccess(HLERequestContext& ctx) {
+        TipcReplyWords(ctx, {});
     }
 
     void Stub(HLERequestContext& ctx) {

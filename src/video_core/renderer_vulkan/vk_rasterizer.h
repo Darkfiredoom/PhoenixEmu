@@ -211,7 +211,9 @@ private:
     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
 
     template <typename Func>
-    void PrepareDraw(bool is_indexed, Func&&, bool is_indirect = false);
+    void PrepareDraw(bool is_indexed, Func&&, bool is_indirect = false,
+                     bool use_generated_indices = false);
+    void DrawIndirectWithGeneratedIndices();
 
     void CaptureIndirectTrace();
     void CollectIndirectTrace();
@@ -270,6 +272,12 @@ private:
     void UpdateColorWriteEnable(Tegra::Engines::Maxwell3D::Regs& regs);
 
     void UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs);
+
+    /// The vertex stream strides the vertex input was last recorded with, and the streams its
+    /// attributes read: without extended dynamic state only the vertex input gives the host the
+    /// strides (UpdateVertexInput).
+    std::array<u32, Maxwell::NumVertexArrays> input_strides{};
+    u32 input_stride_streams{};
 
     /// Clears a 3D color target whose slices the framebuffer can't reach. Returns true when handled.
     bool ClearVolumeSlices(const Framebuffer* framebuffer, u32 first_slice, u32 slice_count);
@@ -444,6 +452,9 @@ private:
     bool mesh_draw{}; ///< the draw being prepared uses a task/mesh pipeline
     /// Fragment output components the dynamic color write mask was last recorded with
     u32 last_color_output_mask{};
+    u32 last_integer_targets{};
+    /// The render targets' formats the integer mask above was taken from
+    u64 last_target_formats{};
     VideoCommon::OotNetwork::BypassState oot_network_bypass;
     u32 mesh_emulation_groups{};             ///< mesh workgroups of the emulated draw
     u32 mesh_emulation_vertices_per_group{}; ///< 0 unless the draw is an emulated mesh draw

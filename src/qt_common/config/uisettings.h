@@ -105,6 +105,7 @@ struct Values {
     Setting<bool> preserve_window_size{linkage, false, "preserveWindowSize", Category::Ui};
     Setting<bool> show_filter_bar{linkage, true, "showFilterBar", Category::Ui};
     Setting<bool> show_status_bar{linkage, true, "showStatusBar", Category::Ui};
+    Setting<bool> show_session_timer{linkage, true, "showSessionTimer", Category::Ui};
 
     SwitchableSetting<ConfirmStop> confirm_before_stopping{linkage,
                                                            ConfirmStop::Ask_Always,

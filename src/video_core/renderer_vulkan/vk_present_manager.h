@@ -90,7 +90,8 @@ private:
 
     void CopyToSwapchain(Frame* frame);
 
-    void CopyToSwapchainImpl(Frame* frame);
+    /// Sets `submitted` once the copy is queued: the frame's fence retires it from then on.
+    void CopyToSwapchainImpl(Frame* frame, bool& submitted);
     /// Records the copy of the frame's hudless twin to a swapchain-sized image for AMD frame
     /// generation, and returns that image (null without a twin).
     VkImage CopyHudless(const vk::CommandBuffer& cmdbuf, Frame* frame, VkExtent2D extent);

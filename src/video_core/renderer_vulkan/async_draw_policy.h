@@ -28,6 +28,10 @@ constexpr bool CanDiscardPendingDraw(bool native, bool depth_enabled, u32 index_
     return depth_enabled || (index_count > 6 && vertex_count > 6);
 }
 
+constexpr bool NativeMeshAllowsSkip(bool emulated_mesh, bool writes_storage, bool counts_samples) {
+    return !emulated_mesh && !writes_storage && !counts_samples;
+}
+
 /// How a native draw with an unbuilt pipeline is handled (the native_async_draws setting).
 enum class NativePendingMode { Wait, Bounded, Skip };
 

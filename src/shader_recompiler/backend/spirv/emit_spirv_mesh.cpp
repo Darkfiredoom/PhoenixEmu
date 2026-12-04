@@ -383,7 +383,6 @@ void EmitIsbeWriteMapU32(EmitContext& ctx, const IR::Value& address, Id value) {
 }
 
 void EmitMeshPrologue(EmitContext& ctx) {
-    // No branches here: the entry block's label is a phi predecessor for later blocks.
     const bool as_compute{ctx.runtime_info.mesh_as_compute};
     if (ctx.stage == Stage::Task) {
         if (!as_compute) {
@@ -391,13 +390,14 @@ void EmitMeshPrologue(EmitContext& ctx) {
         }
     } else if (ctx.stage != Stage::Mesh) {
         return;
-    } else {
-        // Every invocation stores the zero.
-        ctx.OpStore(ctx.mesh_primitive_count, ctx.u32_zero_value);
+    }
+    const Id invocation{LocalInvocation(ctx)};
+    const u32 step{(std::max)(ctx.mesh_threads, 1U)};
+    if (ctx.stage == Stage::Mesh) {
+        If(ctx, ctx.OpIEqual(ctx.U1, invocation, ctx.u32_zero_value),
+           [&] { ctx.OpStore(ctx.mesh_primitive_count, ctx.u32_zero_value); });
     }
     if (as_compute) {
-        const Id invocation{LocalInvocation(ctx)};
-        const u32 step{(std::max)(ctx.mesh_threads, 1U)};
         const u32 words{ctx.mesh_info.payload_words};
         if (ctx.stage == Stage::Mesh && Sirit::ValidId(ctx.mesh_group_index)) {
             // Mesh emulation with a task: find this workgroup's task and its index within the
@@ -450,32 +450,36 @@ void EmitMeshPrologue(EmitContext& ctx) {
                             ctx.u32_zero_value);
             }
         }
-        if (ctx.stage == Stage::Mesh) {
-            // Workgroup memory keeps whatever the previous workgroup left. A primitive that uses
-            // a vertex the program never wrote would draw a stray triangle, so every vertex
-            // position starts as NaN, which the rasterizer drops.
-            const auto& lines{ctx.mesh_info.vertex_lines};
-            const u32 num_lines{static_cast<u32>(lines.size())};
-            const Id nan{ctx.Const(0x7fc00000U)};
-            const u32 max_vertices{ctx.mesh_info.max_vertices};
-            for (u32 line = 0; line < num_lines; ++line) {
-                const auto attribute{static_cast<IR::Attribute>(lines[line])};
-                if (attribute < IR::Attribute::PositionX || attribute > IR::Attribute::PositionW) {
-                    continue;
-                }
-                for (u32 first = 0; first < max_vertices; first += step) {
-                    // Past the last vertex the index is clamped to it, which is a NaN store too.
-                    const Id vertex{ctx.OpUMin(ctx.U32[1],
-                                               ctx.OpIAdd(ctx.U32[1], invocation, ctx.Const(first)),
-                                               ctx.Const(max_vertices - 1))};
-                    const Id group{ctx.OpShiftRightLogical(ctx.U32[1], vertex, ctx.Const(5U))};
-                    const Id slot{ctx.OpBitwiseAnd(ctx.U32[1], vertex, ctx.Const(31U))};
-                    const Id index{ctx.OpIAdd(
-                        ctx.U32[1],
-                        ctx.OpIMul(ctx.U32[1], group, ctx.Const(num_lines * 32)),
-                        ctx.OpIAdd(ctx.U32[1], slot, ctx.Const(line * 32)))};
+    }
+    if (ctx.stage == Stage::Mesh) {
+        // Workgroup memory keeps whatever the previous workgroup left. A primitive that uses
+        // a vertex the program never wrote would draw a stray triangle, so every vertex
+        // position starts as NaN, which the rasterizer drops.
+        const auto& lines{ctx.mesh_info.vertex_lines};
+        const u32 num_lines{static_cast<u32>(lines.size())};
+        const Id nan{ctx.Const(0x7fc00000U)};
+        const u32 max_vertices{ctx.mesh_info.max_vertices};
+        for (u32 first = 0; first < max_vertices; first += step) {
+            const Id vertex{ctx.OpIAdd(ctx.U32[1], invocation, ctx.Const(first))};
+            const auto initialize_positions = [&] {
+                const Id group{ctx.OpShiftRightLogical(ctx.U32[1], vertex, ctx.Const(5U))};
+                const Id slot{ctx.OpBitwiseAnd(ctx.U32[1], vertex, ctx.Const(31U))};
+                const Id base{ctx.OpIAdd(ctx.U32[1], slot,
+                                         ctx.OpIMul(ctx.U32[1], group, ctx.Const(num_lines * 32)))};
+                for (u32 line = 0; line < num_lines; ++line) {
+                    const auto attribute{static_cast<IR::Attribute>(lines[line])};
+                    if (attribute < IR::Attribute::PositionX || attribute > IR::Attribute::PositionW) {
+                        continue;
+                    }
+                    const Id index{ctx.OpIAdd(ctx.U32[1], base, ctx.Const(line * 32))};
                     ctx.OpStore(SharedWord(ctx, ctx.mesh_attributes, index), nan);
                 }
+            };
+            if (first + step > max_vertices) {
+                If(ctx, ctx.OpULessThan(ctx.U1, vertex, ctx.Const(max_vertices)),
+                   initialize_positions);
+            } else {
+                initialize_positions();
             }
         }
     }
@@ -796,7 +800,9 @@ std::vector<u32> EmitMeshEmulationDistribution(const Profile& profile) {
                                                   module.OpIMul(u32_type, task, payload_words),
                                                   constant(1))))};
         module.OpStore(word(offsets, task), total);
-        module.OpStore(total_var, module.OpIAdd(u32_type, total, requested));
+        const Id sum{module.OpIAdd(u32_type, total, requested)};
+        module.OpStore(total_var, module.OpSelect(u32_type, module.OpULessThan(bool_type, sum, total),
+                                                  constant(~0U), sum));
     }
     module.OpBranch(continue_label);
     module.AddLabel(continue_label);
@@ -807,10 +813,18 @@ std::vector<u32> EmitMeshEmulationDistribution(const Profile& profile) {
     // The draw's blocks are allocated from the arena every draw of the submission shares. The
     // passes of consecutive draws are ordered by barriers, so a plain read and write allocate.
     // The counter keeps growing past the end, so the host sees how much the submission needed.
+    // It saturates instead of wrapping, which would hand later draws blocks already given out.
     const Id total{module.OpLoad(u32_type, total_var)};
     const Id base{module.OpLoad(u32_type, word(counter, constant(0)))};
+    const Id headroom{module.OpISub(u32_type, constant(~0U), base)};
     module.OpStore(word(counter, constant(0)),
-                   module.OpIAdd(u32_type, base, module.OpIMul(u32_type, total, block_words)));
+                   module.OpSelect(u32_type,
+                                   module.OpUGreaterThan(bool_type, total,
+                                                         module.OpUDiv(u32_type, headroom,
+                                                                       block_words)),
+                                   constant(~0U),
+                                   module.OpIAdd(u32_type, base,
+                                                 module.OpIMul(u32_type, total, block_words))));
     const Id room{module.OpSelect(u32_type, module.OpULessThan(bool_type, base, capacity_words),
                                   module.OpISub(u32_type, capacity_words, base), constant(0))};
     const Id dispatched{module.OpUMin(

@@ -91,7 +91,9 @@ public:
     /// The home Library's search pill: focused by the filter hotkey (Ctrl+F) when it shows.
     [[nodiscard]] bool FocusLibrarySearch();
 
-    QString GetLastFilterResultItem() const;
+    QModelIndex GetFilterResult() const;
+    /// The games in the list, not counting Favorites' copies.
+    int GameCount() const;
     void ClearFilter();
     void SetFilterFocus();
     void SetFilterVisible(bool visibility);

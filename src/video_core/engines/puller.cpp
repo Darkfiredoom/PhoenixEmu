@@ -646,9 +646,8 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
     if (op == GpuSemaphoreOperation::WriteLong) {
         const GPUVAddr sequence_address{regs.semaphore_address.SemaphoreAddress()};
         const u32 payload = regs.semaphore_sequence;
-        // RELEASE_SIZE (bit 24) set means a 4-byte release without the timestamp; writing 16
-        // bytes there clobbers the words next to it (Switch 2 packs semaphores tightly).
-        const auto properties = g_nx2_ampere && (regs.semaphore_trigger & (1U << 24)) != 0
+        // RELEASE_SIZE selects a 4-byte payload instead of a 16-byte timestamped release.
+        const auto properties = (regs.semaphore_trigger & (1U << 24)) != 0
                                     ? VideoCommon::QueryPropertiesFlags::IsAFence
                                     : VideoCommon::QueryPropertiesFlags::HasTimeout;
         // The full front view values releases at their original addresses. A second release
@@ -670,10 +669,8 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         if (mirror != 0) {
             NoteRelease(dma_pusher, mirror, payload, properties);
         }
-    } else if (g_nx2_ampere) {
-        // Switch 2 waits on semaphores the CPU (or another channel) releases, e.g. once it has
-        // written the commands this channel runs next: suspend the channel until the value is
-        // met instead of reading ahead (approach from changes.patch).
+    } else {
+        // Allow the CPU or another channel to satisfy this wait before reading further commands.
         PendingAcquire acquire{
             .address = regs.semaphore_address.SemaphoreAddress(),
             .value = regs.semaphore_sequence,
@@ -721,35 +718,6 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         } else {
             waiters.Remove(this);
         }
-    } else {
-        DrainBack();
-        do {
-            const u32 word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
-            regs.acquire_source = true;
-            regs.acquire_value = regs.semaphore_sequence;
-            if (op == GpuSemaphoreOperation::AcquireEqual) {
-                regs.acquire_active = true;
-                regs.acquire_mode = false;
-                if (word != regs.acquire_value) {
-                    ReleaseFences(dma_pusher);
-                    continue;
-                }
-            } else if (op == GpuSemaphoreOperation::AcquireGequal) {
-                regs.acquire_active = true;
-                regs.acquire_mode = true;
-                if (word < regs.acquire_value) {
-                    ReleaseFences(dma_pusher);
-                    continue;
-                }
-            } else if (op == GpuSemaphoreOperation::AcquireMask) {
-                if (word && regs.semaphore_sequence == 0) {
-                    ReleaseFences(dma_pusher);
-                    continue;
-                }
-            } else {
-                LOG_ERROR(HW_GPU, "Invalid semaphore operation");
-            }
-        } while (false);
     }
 }
 

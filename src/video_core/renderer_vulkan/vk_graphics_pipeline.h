@@ -144,6 +144,10 @@ public:
         return fragment_has_color0_output;
     }
 
+    bool SelectsViewport() const noexcept {
+        return selects_viewport;
+    }
+
     /// Color components of a render target the fragment shader writes, as VkColorComponentFlags
     VkColorComponentFlags ColorOutputMask(size_t render_target) const noexcept {
         return (color_output_mask >> (render_target * 4)) & 0xF;
@@ -230,8 +234,8 @@ public:
 
     void AddTransition(GraphicsPipeline* transition);
 
-    bool Configure(bool is_indexed) {
-        return configure_func(this, is_indexed);
+    bool Configure(bool is_indexed, bool use_generated_indices = false) {
+        return configure_func(this, is_indexed, use_generated_indices);
     }
 
     [[nodiscard]] GraphicsPipeline* Next(const GraphicsPipelineCacheKey& current_key) noexcept {
@@ -344,7 +348,7 @@ public:
     /// the constant buffers again) and records the draw's descriptors with the image views,
     /// samplers and texture buffers the last captured Configure resolved. False when the draw
     /// can't be recorded, as for Configure.
-    bool ConfigureDelta(bool is_indexed);
+    bool ConfigureDelta(bool is_indexed, bool use_generated_indices = false);
 
     /// The next Configure keeps the views and samplers it resolves for delta draws. With
     /// `verify`, it first compares them with the ones kept before; DeltaMismatch reports it.
@@ -362,7 +366,9 @@ public:
 
     template <typename Spec>
     static auto MakeConfigureSpecFunc() {
-        return [](GraphicsPipeline* pl, bool is_indexed) { return pl->ConfigureImpl<Spec>(is_indexed); };
+        return [](GraphicsPipeline* pl, bool is_indexed, bool use_generated_indices) {
+            return pl->ConfigureImpl<Spec>(is_indexed, use_generated_indices);
+        };
     }
 
     void SetEngine(Tegra::Engines::Maxwell3D* maxwell3d_, Tegra::MemoryManager* gpu_memory_) {
@@ -372,7 +378,7 @@ public:
 
 private:
     template <typename Spec>
-    bool ConfigureImpl(bool is_indexed);
+    bool ConfigureImpl(bool is_indexed, bool use_generated_indices);
 
     void KeepImageDescriptors(size_t stage, size_t first_entry);
 
@@ -396,7 +402,7 @@ private:
     GuestDescriptorQueue& guest_descriptor_queue;
     DescriptorBufferRing& descriptor_buffer_ring;
 
-    bool (*configure_func)(GraphicsPipeline*, bool){};
+    bool (*configure_func)(GraphicsPipeline*, bool, bool){};
 
     std::vector<GraphicsPipelineCacheKey> transition_keys;
     std::vector<GraphicsPipeline*> transitions;
@@ -414,6 +420,7 @@ private:
     std::vector<SampledImage> sampled_images;
     u32 num_textures{};
     bool fragment_has_color0_output{};
+    bool selects_viewport{};
     u32 color_output_mask{};
     bool writes_storage{};
     /// Every texture is sampled with a handle read from a constant buffer: ConfigureImpl can
@@ -455,6 +462,7 @@ private:
     std::vector<DescriptorUpdateEntry> kept_image_entries;
     std::array<std::pair<u32, u32>, NUM_STAGES> kept_image_ranges{};
     std::array<u32, Shader::Backend::SPIRV::NUM_TEXTURE_AND_IMAGE_SCALING_WORDS> kept_rescaling{};
+    std::array<u32, Shader::Backend::SPIRV::NUM_TEXTURE_SCALING_WORDS> kept_rectangles{};
     u64 kept_scale_epoch{};
     bool kept_images_valid{};
 

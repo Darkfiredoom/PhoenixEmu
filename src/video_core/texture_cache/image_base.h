@@ -63,8 +63,27 @@ enum class ImageFlagBits : u32 {
     SparseTiles = 1 << 23,
     GuestReplacedContents = 1 << 25,
     CompactLayers = 1 << 26,
+    NonContiguous = 1 << 24,
+    /// A large array over the dense limit that the allocator backed anyway (a unified-memory device
+    /// has nowhere else to put it): its layers are uploaded as they are written like the sparse
+    /// ones, where a full upload of it is over a gigabyte.
+    StreamedLayers = 1 << 27,
 };
 DECLARE_ENUM_FLAG_OPERATORS(ImageFlagBits)
+
+/// A layer is found by its offset from the image's start, which an image the guest mapped in more
+/// than one piece does not have: its writes upload whole.
+[[nodiscard]] constexpr bool LayersByOffset(ImageFlagBits flags) noexcept {
+    return False(flags & ImageFlagBits::NonContiguous);
+}
+
+/// A large array the allocator admitted over the dense limit streams the layers it is written to,
+/// as the sparse ones do, unless the host holds it in a format the guest did not write.
+[[nodiscard]] constexpr bool UploadsAdmittedLayers(ImageFlagBits flags) noexcept {
+    constexpr ImageFlagBits excluded = ImageFlagBits::Converted | ImageFlagBits::Unbacked |
+                                       ImageFlagBits::Sparse | ImageFlagBits::Remapped;
+    return True(flags & ImageFlagBits::StreamedLayers) && False(flags & excluded);
+}
 
 struct ImageViewInfo;
 
@@ -130,7 +149,7 @@ struct ImageBase {
     u32 target_history = 0;
     /// frame_tick + 1 of the first frame a render pass other than a clear wrote it, or 0.
     u64 first_written_frame = 0;
-    bool xc2_lut_view = false;
+    bool xenoblade_gob_view = false;
 
     /// The channel and GPU address space whose page table RegisterImage put the image in.
     size_t channel = 0;

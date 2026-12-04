@@ -279,10 +279,13 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
         };
         // Only warp-level ops observe the subgroup size. Forcing 32 on other shaders makes Intel
         // compile SIMD32, which can spill a register-heavy kernel for minutes (Mario Kart World).
-        const bool uses_warp_ops = info.uses_subgroup_vote || info.uses_subgroup_invocation_id ||
-                                   info.uses_subgroup_shuffles || info.uses_subgroup_mask ||
-                                   info.uses_quad_shuffles || info.uses_fswzadd ||
-                                   info.uses_cooperative_matrix || ForceComputeWave32(device);
+        // A shader that reads shared words other threads of its warp stored with no barrier between
+        // also relies on a whole warp running in step.
+        const bool uses_warp_ops = info.orders_warp_shared_memory || info.uses_subgroup_vote ||
+                                   info.uses_subgroup_invocation_id || info.uses_subgroup_shuffles ||
+                                   info.uses_subgroup_mask || info.uses_quad_shuffles ||
+                                   info.uses_fswzadd || info.uses_cooperative_matrix ||
+                                   ForceComputeWave32(device);
         VkPipelineCreateFlags flags{};
         if (device.IsKhrPipelineExecutablePropertiesEnabled() && Settings::values.renderer_debug.GetValue()) {
             flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
@@ -715,11 +718,18 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         }
     }
 
+    if (guest_descriptor_queue.HasRejectedTexelBuffer()) {
+        return false;
+    }
     if (guest_descriptor_queue.UpdateCount() != num_descriptor_entries) {
         LOG_CRITICAL(Render_Vulkan, "Compute descriptor count mismatch: expected {}, got {}",
                      num_descriptor_entries, guest_descriptor_queue.UpdateCount());
         return false;
     }
+
+    // The dispatch records its bindings now, so the views it binds are stamped for this tick; a
+    // batch a later call abandons releases them when the queue is next acquired.
+    guest_descriptor_queue.RestampTexelViews(scheduler.CurrentTick());
 
     if (!is_built.load(std::memory_order::relaxed)) {
         // Wait for the pipeline to be built

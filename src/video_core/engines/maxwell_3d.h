@@ -2244,6 +2244,12 @@ public:
                 return (GPUVAddr{limit_addr_high} << 32) | GPUVAddr{limit_addr_low};
             }
 
+            u64 SizeInBytes() const {
+                const GPUVAddr start = StartAddress();
+                const GPUVAddr last = EndAddress();
+                return last >= start ? last - start + 1 : 0;
+            }
+
             /// Adjust the index buffer offset so it points to the first desired index.
             GPUVAddr IndexStart() const {
                 return StartAddress() + size_t{first} * size_t{FormatSizeInBytes()};
@@ -3071,6 +3077,8 @@ public:
             Maxwell3D::Regs::VertexBuffer vertex_buffer;
             Maxwell3D::Regs::IndexBuffer index_buffer;
             u32 base_instance{};
+            u32 array_instance{};
+            bool use_array_instance_id{};
             u32 instance_count{};
             /// Deferred instances already drawn by flushes in the middle of the current loop.
             u32 drawn_instances{};
@@ -3205,10 +3213,9 @@ public:
     /// Write multiple values to the register identified by method.
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) override;
 
-    /// GpuSplit's back (fast_maxwell3d): CallMethod for each of up to 64 single writes to the
-    /// constant buffer data registers, uploaded in one memory write within a device page.
-    void CallConstBufferWords(Core::System& system, const u32* methods, const u32* arguments,
-                              u32 count);
+    static constexpr u32 MaxConstBufferBatch = 64;
+    /// Replay validated split-ring method words for a constant-buffer upload.
+    void ReplayConstBufferWords(Core::System& system, std::span<const u64> entries);
 
     /// GPU thread split with macros on its front half (gpu_split.h, EDEN_NX2_SPLIT=2), called by
     /// the front instead of CallMethod: runs macros and macro uploads against a copy of the

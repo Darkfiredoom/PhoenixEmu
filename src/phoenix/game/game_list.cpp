@@ -204,7 +204,7 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     connect(item_model, &GameListModel::SaveConfig, this, &GameList::SaveConfig);
     connect(item_model, &GameListModel::PopulatingStarted, this, &GameList::OnPopulate);
 
-    // TODO: impl on grid/carousel
+    // The grid and the carousel report theirs from OnTextChanged.
     connect(tree_view, &GameTree::FilterResultReady, search_field,
             [this](int visible, int total) { search_field->setFilterResult(visible, total); });
 
@@ -749,8 +749,34 @@ void GameList::SetUserName(const QString& name) {
     }
 }
 
-QString GameList::GetLastFilterResultItem() const {
-    return tree_view->GetLastFilterResultItem();
+QModelIndex GameList::GetFilterResult() const {
+    if (m_isTreeMode) {
+        return tree_view->GetFilterResult();
+    }
+    // The grid and the carousel show the games without folders, and filter alike. Only a sole
+    // shown game is a result.
+    QModelIndex result;
+    for (int row = 0; row < item_model->rowCount(); ++row) {
+        if (!grid_view->isRowHidden(row)) {
+            if (result.isValid()) {
+                return {};
+            }
+            result = item_model->index(row, 0);
+        }
+    }
+    return result;
+}
+
+int GameList::GameCount() const {
+    if (!m_isTreeMode) {
+        return item_model->rowCount();
+    }
+    int games = 0;
+    // The first row is Favorites and the last adds a directory; the rest are folders.
+    for (int i = 1; i < item_model->rowCount() - 1; ++i) {
+        games += item_model->item(i, 0)->rowCount();
+    }
+    return games;
 }
 
 void GameList::ClearFilter() {
@@ -889,8 +915,10 @@ void GameList::OnTextChanged(const QString& new_text) {
     if (m_isTreeMode) {
         tree_view->ApplyFilter(edit_filter_text, item_model);
     } else {
-        grid_view->ApplyFilter(edit_filter_text, item_model);
+        // Both views show the same flat list, and either can be switched to.
+        const int shown = grid_view->ApplyFilter(edit_filter_text, item_model);
         carousel_view->ApplyFilter(edit_filter_text, item_model);
+        search_field->setFilterResult(shown, GameCount());
     }
 }
 
@@ -976,10 +1004,7 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     m_populating = false;
     m_currentView->setEnabled(true);
 
-    int children_total = 0;
-    for (int i = 1; i < item_model->rowCount() - 1; ++i) {
-        children_total += item_model->item(i, 0)->rowCount();
-    }
+    const int children_total = GameCount();
 
     search_field->setFilterResult(children_total, children_total);
     if (children_total > 0) {
@@ -1021,6 +1046,12 @@ void GameList::UpdateIconSizes() {
 }
 
 void GameList::ValidateEntry(const QModelIndex& item) {
+    // Qt can activate a current row the search has hidden.
+    const bool hidden = m_isTreeMode ? tree_view->isRowHidden(item.row(), item.parent())
+                                     : grid_view->isRowHidden(item.row());
+    if (hidden) {
+        return;
+    }
     const auto selected = item.sibling(item.row(), 0);
 
     switch (selected.data(GameListItem::TypeRole).value<GameListItemType>()) {
@@ -1243,7 +1274,8 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     QAction* verify_integrity = context_menu.addAction(tr("Verify Integrity"));
     QAction* copy_tid = context_menu.addAction(tr("Copy Title ID to Clipboard"));
     QAction* convert_nup = nullptr;
-    if (FileSys::Nup::DumpRootFromMain(path)) {
+    if (FileSys::Nup::DumpRootFromMain(
+            std::filesystem::path{Common::FS::ToU8String(path)})) {
         convert_nup = context_menu.addAction(tr("Convert to NUP..."));
         convert_nup->setEnabled(!nup_conversion_running);
     }

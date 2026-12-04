@@ -10,6 +10,7 @@
 #include "common/settings.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+#include "video_core/renderer_vulkan/vk_wait_stall.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -109,11 +110,31 @@ void MasterSemaphore::Wait(u64 tick) {
     // If none of the above is hit, fallback to a regular wait
     const VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::GpuWait};
     try {
-        while (!semaphore.Wait(tick)) {
+        constexpr u64 WAIT_SLICE_NS = 100'000'000ULL;
+        const u64 known_at_start = KnownGpuTick();
+        WaitStall stall{std::chrono::steady_clock::now()};
+        while (!semaphore.Wait(tick, WAIT_SLICE_NS)) {
+            Refresh();
+            if (IsFree(tick)) {
+                break;
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (stall.Poll(now)) {
+                LogStall(tick, known_at_start, stall.Elapsed(now));
+            }
+        }
+        if (const auto total = stall.End(std::chrono::steady_clock::now())) {
+            Refresh();
+            LOG_WARNING(Render_Vulkan,
+                        "GPU wait for tick {} ended after {} ms; GPU now at tick {}", tick,
+                        total->count(), KnownGpuTick());
         }
     } catch (const vk::Exception& exception) {
         // The throw ends the process; say why first (a device loss reached nothing else here).
         LOG_CRITICAL(Render_Vulkan, "Waiting for GPU tick {} failed: {}", tick, exception.what());
+        if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
+            device.ReportLoss();
+        }
         throw;
     }
 
@@ -414,6 +435,14 @@ vk::Fence MasterSemaphore::GetFreeFence() {
     auto fence = std::move(free_queue.back());
     free_queue.pop_back();
     return fence;
+}
+
+void MasterSemaphore::LogStall(u64 tick, u64 known_at_start,
+                               std::chrono::milliseconds elapsed) const {
+    LOG_WARNING(Render_Vulkan,
+                "GPU wait for tick {} has run {} ms; GPU at tick {} (was {} when the wait began), "
+                "current tick {}",
+                tick, elapsed.count(), KnownGpuTick(), known_at_start, CurrentTick());
 }
 
 } // namespace Vulkan

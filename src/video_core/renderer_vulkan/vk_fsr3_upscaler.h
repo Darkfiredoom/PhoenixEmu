@@ -26,6 +26,8 @@ class StagingBufferPool;
 /// the exposure is computed by FSR itself.
 class Fsr3Upscaler {
 public:
+    /// HdrStandardDepth: HDR colour with standard depth (Fast Fusion's D24).
+    enum class Profile { HdrReversedDepth, HdrStandardDepth };
     struct Inputs {
         VkImageView color;          ///< Jittered linear colour at the render size.
         VkImageView depth;          ///< Device depth (reversed) at the render size.
@@ -49,7 +51,8 @@ public:
     explicit Fsr3Upscaler(const Device& device, Scheduler& scheduler,
                           MemoryAllocator& memory_allocator, StagingBufferPool& staging_buffer_pool,
                           DescriptorPool& descriptor_pool,
-                          ComputePassDescriptorQueue& descriptor_queue);
+                          ComputePassDescriptorQueue& descriptor_queue,
+                          Profile profile = Profile::HdrReversedDepth);
     ~Fsr3Upscaler();
 
     /// Whether the device has what the passes need (formats, shader features).
@@ -61,6 +64,9 @@ public:
 
     [[nodiscard]] VkImage OutputImage() const noexcept;
     [[nodiscard]] VkImageView OutputView() const noexcept;
+    [[nodiscard]] Profile GetProfile() const noexcept {
+        return profile;
+    }
 
     /// Nearest-neighbour clamp sampler (normalized coordinates), for reading Output().
     [[nodiscard]] VkSampler PointSampler() const noexcept {
@@ -84,6 +90,7 @@ private:
     MemoryAllocator& memory_allocator;
     StagingBufferPool& staging_buffer_pool;
     ComputePassDescriptorQueue& descriptor_queue;
+    Profile profile;
 
     vk::Sampler point_sampler;
     vk::Sampler linear_sampler;

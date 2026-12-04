@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
@@ -57,12 +58,20 @@ VK_DEFINE_HANDLE(VmaPool)
 
 #define FOR_EACH_VK_FEATURE_1_4(FEATURE)
 
+#ifdef VK_EXT_primitive_restart_index
+#define FOR_EACH_VK_PRIMITIVE_RESTART_INDEX_FEATURE(FEATURE)                                        \
+    FEATURE(EXT, PrimitiveRestartIndex, PRIMITIVE_RESTART_INDEX, primitive_restart_index)
+#else
+#define FOR_EACH_VK_PRIMITIVE_RESTART_INDEX_FEATURE(FEATURE)
+#endif
+
 // Define all features which may be used by the implementation and require an extension here.
 #define FOR_EACH_VK_FEATURE_EXT(FEATURE)                                                           \
     FEATURE(EXT, BorderColorSwizzle, BORDER_COLOR_SWIZZLE, border_color_swizzle)                   \
     FEATURE(EXT, ColorWriteEnable, COLOR_WRITE_ENABLE, color_write_enable)                         \
     FEATURE(EXT, CustomBorderColor, CUSTOM_BORDER_COLOR, custom_border_color)                      \
     FEATURE(EXT, DepthBiasControl, DEPTH_BIAS_CONTROL, depth_bias_control)                         \
+    FEATURE(EXT, DepthClampControl, DEPTH_CLAMP_CONTROL, depth_clamp_control)                      \
     FEATURE(EXT, DepthClipControl, DEPTH_CLIP_CONTROL, depth_clip_control)                         \
     FEATURE(EXT, DescriptorBuffer, DESCRIPTOR_BUFFER, descriptor_buffer)                           \
     FEATURE(EXT, ExtendedDynamicState, EXTENDED_DYNAMIC_STATE, extended_dynamic_state)             \
@@ -73,11 +82,13 @@ VK_DEFINE_HANDLE(VmaPool)
     FEATURE(EXT, IndexTypeUint8, INDEX_TYPE_UINT8, index_type_uint8)                               \
     FEATURE(EXT, LineRasterization, LINE_RASTERIZATION, line_rasterization)                        \
     FEATURE(EXT, MeshShader, MESH_SHADER, mesh_shader)                                             \
+    FOR_EACH_VK_PRIMITIVE_RESTART_INDEX_FEATURE(FEATURE)                                           \
     FEATURE(EXT, PrimitiveTopologyListRestart, PRIMITIVE_TOPOLOGY_LIST_RESTART,                    \
             primitive_topology_list_restart)                                                       \
     FEATURE(EXT, ProvokingVertex, PROVOKING_VERTEX, provoking_vertex)                              \
     FEATURE(EXT, ShaderFloat8, SHADER_FLOAT8, shader_float8)                                       \
-    FEATURE(EXT, Robustness2, ROBUSTNESS_2, robustness2)                                               FEATURE(EXT, ShaderAtomicFloat, SHADER_ATOMIC_FLOAT, shader_atomic_float)                      \
+    FEATURE(EXT, Robustness2, ROBUSTNESS_2, robustness2)                                           \
+    FEATURE(EXT, ShaderAtomicFloat, SHADER_ATOMIC_FLOAT, shader_atomic_float)                      \
     FEATURE(EXT, TransformFeedback, TRANSFORM_FEEDBACK, transform_feedback)                        \
     FEATURE(EXT, VertexInputDynamicState, VERTEX_INPUT_DYNAMIC_STATE, vertex_input_dynamic_state)  \
     FEATURE(KHR, CooperativeMatrix, COOPERATIVE_MATRIX, cooperative_matrix)                        \
@@ -125,6 +136,9 @@ VK_DEFINE_HANDLE(VmaPool)
     EXTENSION(KHR, MAINTENANCE_7, maintenance7)                                                    \
     EXTENSION(KHR, MAINTENANCE_8, maintenance8)                                                    \
     EXTENSION(NV, DEVICE_DIAGNOSTICS_CONFIG, device_diagnostics_config)                            \
+    EXTENSION(NV, FRAGMENT_COVERAGE_TO_COLOR, fragment_coverage_to_color)                          \
+    EXTENSION(NV, FRAMEBUFFER_MIXED_SAMPLES, framebuffer_mixed_samples)                            \
+    EXTENSION(EXT, SAMPLE_LOCATIONS, sample_locations)                                             \
     EXTENSION(NV, GEOMETRY_SHADER_PASSTHROUGH, geometry_shader_passthrough)                        \
     EXTENSION(NV, VIEWPORT_ARRAY2, viewport_array2)                                                \
     EXTENSION(NV, VIEWPORT_SWIZZLE, viewport_swizzle)                                              \
@@ -260,7 +274,7 @@ public:
                            FormatType format_type) const;
 
     /// Reports a device loss.
-    void ReportLoss() const;
+    void ReportLoss(std::source_location location = std::source_location::current()) const;
 
     /// Logs what VK_EXT_device_fault reports about a device loss.
     void ReportDeviceFault() const;
@@ -392,9 +406,10 @@ public:
         return IsSparseResidencyImage2DSupported() && features.features.sparseResidencyAliased;
     }
 
-    /// Whether images with no memory bound may be sampled and used as attachments. AMD's drivers
-    /// fault on it (the GPU hangs shortly after the first such draw), so large images there are
-    /// backed normally. RADV is counted in until someone shows it doesn't need it.
+    /// Whether images with no memory bound may be sampled and used as attachments. AMD's proprietary
+    /// drivers fault on it (the GPU hangs shortly after the first such draw), so large images there
+    /// are backed normally. Mesa RADV is allowed when residencyNonResidentStrict guarantees unbound
+    /// reads return zero and writes are discarded.
     /// EDEN_NX2_SPARSE_UNBACKED=1 allows unbound images on any driver, =0 on none.
     bool CanUseUnbackedSparseImages() const {
         static const char forced = [] {
@@ -405,8 +420,10 @@ public:
             return forced == '1';
         }
         const VkDriverIdKHR id = GetDriverID();
-        return id != VK_DRIVER_ID_AMD_PROPRIETARY && id != VK_DRIVER_ID_AMD_OPEN_SOURCE &&
-               id != VK_DRIVER_ID_MESA_RADV;
+        if (id == VK_DRIVER_ID_MESA_RADV) {
+            return properties.properties.sparseProperties.residencyNonResidentStrict == VK_TRUE;
+        }
+        return id != VK_DRIVER_ID_AMD_PROPRIETARY && id != VK_DRIVER_ID_AMD_OPEN_SOURCE;
     }
 
     /// AMD's own drivers can spend minutes on a software HMMA compute pipeline (Ocarina of
@@ -705,6 +722,27 @@ FN_MAX_LIMIT_LIST
         return extensions.viewport_swizzle;
     }
 
+    bool IsNvFragmentCoverageToColorSupported() const {
+        return extensions.fragment_coverage_to_color;
+    }
+
+    bool IsNvFramebufferMixedSamplesSupported() const {
+        return extensions.framebuffer_mixed_samples;
+    }
+
+    const VkPhysicalDeviceSampleLocationsPropertiesEXT& SampleLocationProperties() const {
+        return properties.sample_locations;
+    }
+
+    VkSampleCountFlags GetFramebufferRasterSampleCounts() const {
+        return properties.properties.limits.framebufferNoAttachmentsSampleCounts;
+    }
+
+    VkSampleCountFlags GetFramebufferDepthSampleCounts() const {
+        const auto& limits = properties.properties.limits;
+        return limits.framebufferDepthSampleCounts & limits.framebufferStencilSampleCounts;
+    }
+
     /// Returns true if the device supports VK_NV_viewport_array2.
     bool IsNvViewportArray2Supported() const {
         return extensions.viewport_array2;
@@ -795,6 +833,10 @@ FN_MAX_LIMIT_LIST
                features.mesh_shader.meshShader;
     }
 
+    const VkPhysicalDeviceMeshShaderPropertiesEXT& GetMeshShaderProperties() const {
+        return properties.mesh_shader;
+    }
+
     /// Returns true if the device supports VK_KHR_image_format_list.
     bool IsKhrImageFormatListSupported() const {
         return extensions.image_format_list || instance_version >= VK_API_VERSION_1_2;
@@ -809,6 +851,12 @@ FN_MAX_LIMIT_LIST
     bool IsPatchListPrimitiveRestartSupported() const {
         return features.primitive_topology_list_restart.primitiveTopologyPatchListRestart;
     }
+
+#ifdef VK_EXT_primitive_restart_index
+    bool IsPrimitiveRestartIndexSupported() const {
+        return features.primitive_restart_index.primitiveRestartIndex;
+    }
+#endif
 
     /// Returns true if the device supports VK_EXT_index_type_uint8.
     bool IsExtIndexTypeUint8Supported() const {
@@ -866,6 +914,10 @@ FN_MAX_LIMIT_LIST
     /// Returns true if the device supports VK_EXT_depth_clip_control.
     bool IsExtDepthClipControlSupported() const {
         return extensions.depth_clip_control;
+    }
+
+    bool IsExtDepthClampControlSupported() const {
+        return extensions.depth_clamp_control;
     }
 
     /// Returns true if the device supports VK_EXT_depth_bias_control.
@@ -1168,6 +1220,15 @@ FN_MAX_LIMIT_LIST
         return device_access_memory;
     }
 
+    u64 GetDeviceLocalHeapSize() const {
+        return main_heap_size;
+    }
+
+    /// The largest single allocation the device accepts, 0 when it does not report one.
+    u64 GetMaxMemoryAllocationSize() const {
+        return properties.maintenance3.maxMemoryAllocationSize;
+    }
+
     bool CanReportMemoryUsage() const {
         return extensions.memory_budget;
     }
@@ -1452,10 +1513,13 @@ private:
         VkPhysicalDeviceSubgroupSizeControlProperties subgroup_size_control{};
         VkPhysicalDeviceTransformFeedbackPropertiesEXT transform_feedback{};
         VkPhysicalDeviceMaintenance5PropertiesKHR maintenance5{};
+        VkPhysicalDeviceMaintenance3Properties maintenance3{};
         VkPhysicalDeviceDepthStencilResolveProperties depth_stencil_resolve{};
+        VkPhysicalDeviceSampleLocationsPropertiesEXT sample_locations{};
         VkPhysicalDeviceCustomBorderColorPropertiesEXT custom_border_color{};
         VkPhysicalDeviceCooperativeMatrixPropertiesKHR cooperative_matrix{};
         VkPhysicalDeviceShaderIntegerDotProductProperties integer_dot_product{};
+        VkPhysicalDeviceMeshShaderPropertiesEXT mesh_shader{};
 
         VkPhysicalDeviceProperties properties{};
     };

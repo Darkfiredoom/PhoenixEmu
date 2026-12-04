@@ -35,6 +35,8 @@ Errno Translate(Network::Errno value) {
         return Errno::NOTCONN;
     case Network::Errno::TIMEDOUT:
         return Errno::TIMEDOUT;
+    case Network::Errno::NETUNREACH:
+        return Errno::NETUNREACH;
     case Network::Errno::CONNABORTED:
         return Errno::CONNABORTED;
     case Network::Errno::CONNRESET:

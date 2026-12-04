@@ -556,6 +556,7 @@ private:
     void UpdateUpscaleButton();
     void UpdateVolumeUI();
     void UpdateStatusBar();
+    void UpdateSessionTimer();
     void UpdateGPUAccuracyButton();
     void SetStatusDetails(bool shown);
     void UpdateStatusButtons();
@@ -605,6 +606,12 @@ private:
     bool asked_recommended_mkw_settings = false;
     bool use_recommended_pokopia_settings = false;
     bool asked_recommended_pokopia_settings = false;
+    bool use_recommended_hyrule_warriors_settings = false;
+    bool asked_recommended_hyrule_warriors_settings = false;
+    bool use_recommended_yoshi_settings = false;
+    bool asked_recommended_yoshi_settings = false;
+    bool use_recommended_splatoon_raiders_settings = false;
+    bool asked_recommended_splatoon_raiders_settings = false;
     bool is_quick_sleeping = false;
     int pre_sleep_volume = 100;
 
@@ -647,6 +654,7 @@ private:
     QLabel* res_scale_label = nullptr;
     QLabel* emu_speed_label = nullptr;
     QLabel* game_fps_label = nullptr;
+    QLabel* session_timer_label = nullptr;
     QPushButton* in_game_menu_button = nullptr;
     /// Tools > Capture Glitch (made in InitializeHotkeys, added to Tools in ConnectMenuEvents).
     QAction* action_capture_glitch = nullptr;
@@ -687,6 +695,7 @@ private:
     QWidget* volume_popup = nullptr;
     QSlider* volume_slider = nullptr;
     QTimer status_bar_update_timer;
+    QElapsedTimer session_timer;
 
     // Stores what suffix to add to the FPS counter, e.g. Unlocked.
     QString m_fpsSuffix{};
@@ -780,6 +789,7 @@ private:
                         std::string arguments, const bool needs_title);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dragMoveEvent(QDragMoveEvent* event) override;

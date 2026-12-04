@@ -7,6 +7,7 @@
 #pragma once
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include <QList>
@@ -28,11 +29,13 @@ namespace Ui {
 class ConfigurePerGameAddons;
 }
 
+struct BuiltinConfigurablePatch;
+
 class ConfigurePerGameAddons : public QWidget {
     Q_OBJECT
 
 public:
-    enum PatchData { NUMERIC_VERSION = Qt::UserRole, PATCH_LOCATION };
+    enum PatchData { NUMERIC_VERSION = Qt::UserRole, PATCH_LOCATION, BUILTIN_MODE };
 
     explicit ConfigurePerGameAddons(Core::System& system_, QWidget* parent = nullptr);
     ~ConfigurePerGameAddons() override;
@@ -63,6 +66,8 @@ private:
 
     void LoadConfiguration();
     void OnItemChanged(QStandardItem* item);
+    void LoadBuiltinPatches();
+    void EditBuiltinPatch(const QModelIndex& index);
 
     std::unique_ptr<Ui::ConfigurePerGameAddons> ui;
     FileSys::VirtualFile file;
@@ -74,6 +79,7 @@ private:
 
     std::vector<QList<QStandardItem*>> list_items;
     std::vector<QStandardItem*> update_items;
+    std::vector<std::pair<QStandardItem*, const BuiltinConfigurablePatch*>> builtin_items;
 
     Core::System& system;
 };

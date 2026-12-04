@@ -50,6 +50,7 @@ public:
         u32 version{};
         PackageKind kind{};
         bool standalone_update{};
+        bool launch_program{};
         u32 root_dir{};
         u32 exefs_dir{};
         u32 romfs_dir{};
@@ -68,6 +69,12 @@ public:
 
     /// Quick magic check without a full parse.
     static bool IsNupFile(const VirtualFile& file);
+
+    /// Deletes spill files in `dir` whose owning process ended (and old-format ones over an
+    /// hour old). Runs once per process for the default spill directory.
+    static void RemoveLeftoverSpills(const std::filesystem::path& dir);
+    /// The process ID spill file names start with.
+    static u64 CurrentProcessIdForSpills();
 
     /// Recursively merges overlay into a copy of base; overlay paths win.
     /// Title ID of the base package, read from the package records alone (unverified, without
@@ -93,9 +100,12 @@ public:
 
     std::optional<std::size_t> FindPackage(PackageKind kind,
                                            std::optional<u64> title_id = std::nullopt) const;
-    std::optional<std::size_t> FindBasePackage() const;
+    /// Launch program ID, preferring FlagLaunchProgram when set.
+    std::optional<u64> FindLaunchProgram() const;
+    std::optional<std::size_t> FindBasePackage(std::optional<u64> title_id = std::nullopt) const;
     /// Highest version among Update packages, if any.
-    std::optional<std::size_t> FindBestUpdatePackage() const;
+    std::optional<std::size_t> FindBestUpdatePackage(
+        std::optional<u64> title_id = std::nullopt) const;
 
     /// Opens a member file by node index; raw extents are zero-copy views into
     /// the container, zstd extents are decompressed only as far as reads reach,

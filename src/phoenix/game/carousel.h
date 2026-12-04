@@ -26,7 +26,8 @@ public:
     void SetModel(GameListModel* model);
     /// Picks the first game still shown when the picked one is hidden (a library tab).
     void EnsureVisiblePick();
-    void ApplyFilter(const QString& edit_filter_text, GameListModel* model);
+    /// Hides the games the filter doesn't match; returns how many are shown.
+    int ApplyFilter(const QString& edit_filter_text, GameListModel* model);
     void UpdateIconSize();
     /// The name on the home view's user button.
     void SetUserName(const QString& name);

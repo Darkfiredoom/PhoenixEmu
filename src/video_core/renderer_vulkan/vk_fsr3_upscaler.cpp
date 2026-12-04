@@ -243,9 +243,10 @@ Fsr3Upscaler::Fsr3Upscaler(const Device& device_, Scheduler& scheduler_,
                            MemoryAllocator& memory_allocator_,
                            StagingBufferPool& staging_buffer_pool_,
                            DescriptorPool& descriptor_pool,
-                           ComputePassDescriptorQueue& descriptor_queue_)
+                           ComputePassDescriptorQueue& descriptor_queue_, Profile profile_)
     : device{device_}, scheduler{scheduler_}, memory_allocator{memory_allocator_},
-      staging_buffer_pool{staging_buffer_pool_}, descriptor_queue{descriptor_queue_} {
+      staging_buffer_pool{staging_buffer_pool_}, descriptor_queue{descriptor_queue_},
+      profile{profile_} {
     const auto sampler = [&](VkFilter filter, VkSamplerMipmapMode mipmap) {
         return device.GetLogical().CreateSampler(VkSamplerCreateInfo{
             .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,

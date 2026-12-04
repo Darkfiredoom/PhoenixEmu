@@ -127,6 +127,7 @@ class KeplerCompute;
 } // namespace Engines
 
 namespace Control {
+class Scheduler;
 struct ChannelState;
 }
 
@@ -175,12 +176,14 @@ public:
     /// Obtains current flush request fence id.
     [[nodiscard]] u64 CurrentSyncRequestFence() const;
 
-    void WaitForSyncOperation(u64 fence);
+    /// Returns false if the request failed, was rejected, or was cancelled before completion.
+    [[nodiscard]] bool WaitForSyncOperation(u64 fence);
 
-    void WaitForIdle();
+    [[nodiscard]] bool WaitForIdle();
 
     /// Tick pending requests within the GPU.
     void TickWork();
+    [[nodiscard]] bool HasSyncRequestFailed() const;
 
     /// Gets a mutable reference to the Host1x interface
     [[nodiscard]] Host1x::Host1x& Host1x();
@@ -234,7 +237,7 @@ public:
                           std::vector<Service::Nvidia::NvFence>&& fences,
                           std::function<void()> on_composited = {});
 
-    void WaitForComposite();
+    [[nodiscard]] bool WaitForComposite();
 
     std::vector<u8> GetAppletCaptureBuffer();
 
@@ -283,6 +286,10 @@ public:
     void FlushAndInvalidateRegion(DAddr addr, u64 size);
 
 private:
+    friend class Control::Scheduler;
+
+    void ReleaseDispatchedChannel(s32 channel);
+
     struct Impl;
     mutable std::unique_ptr<Impl> impl;
 };

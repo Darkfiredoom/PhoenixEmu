@@ -2023,9 +2023,12 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
         }
     }
 
-    Tegra::Memory::DeviceGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::UnsafeReadWrite>
-        tmp(device_memory, *cpu_src_address, amount, &tmp_buffer);
-    tmp.SetAddressAndSize(*cpu_dest_address, amount);
+    {
+        Tegra::Memory::DeviceGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::UnsafeReadWrite>
+            tmp(device_memory, *cpu_src_address, amount, &tmp_buffer);
+        tmp.SetAddressAndSize(*cpu_dest_address, amount);
+    }
+    gpu_memory->InvalidateRegion(dest_address, amount, CacheType::ShaderCache);
     return true;
 }
 
@@ -2198,15 +2201,19 @@ u64 BufferCache<P>::KeptGraphicsBindingsHash(bool vertex, bool storage, bool tex
 }
 
 template <class P>
-void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed) {
-    if (is_indexed) {
-        BindHostIndexBuffer();
-    } else if constexpr (!HAS_FULL_INDEX_AND_PRIMITIVE_SUPPORT) {
-        const auto& draw_state = maxwell3d->draw_manager.draw_state;
-        if (draw_state.topology == Maxwell::PrimitiveTopology::Quads ||
-            draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip) {
-            runtime.BindQuadIndexBuffer(draw_state.topology, draw_state.vertex_buffer.first,
-                                        draw_state.vertex_buffer.count);
+void BufferCache<P>::BindHostGeometryBuffers(bool is_indexed, bool use_generated_indices) {
+    if (!use_generated_indices) {
+        if (is_indexed) {
+            BindHostIndexBuffer();
+        } else if constexpr (!HAS_FULL_INDEX_AND_PRIMITIVE_SUPPORT) {
+            const auto& draw_state = maxwell3d->draw_manager.draw_state;
+            if (draw_state.topology == Maxwell::PrimitiveTopology::Quads ||
+                draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip) {
+                runtime.BindQuadIndexBuffer(draw_state.topology, draw_state.vertex_buffer.first,
+                                            draw_state.vertex_buffer.count,
+                                            maxwell3d->regs.provoking_vertex ==
+                                                Maxwell::ProvokingVertex::Last);
+            }
         }
     }
     BindHostVertexBuffers();
@@ -2880,7 +2887,10 @@ void BufferCache<P>::BindHostIndexBuffer() {
         runtime.BindIndexBuffer(buffer, new_offset, size);
     } else {
         buffer.MarkUsage(offset, size);
-        runtime.BindIndexBuffer(draw_state.topology, draw_state.index_buffer.format, draw_state.index_buffer.first, draw_state.index_buffer.count, buffer, offset, size);
+        runtime.BindIndexBuffer(draw_state.topology, draw_state.index_buffer.format,
+                                draw_state.index_buffer.first, draw_state.index_buffer.count,
+                                buffer, offset, size,
+                                maxwell3d->regs.provoking_vertex == Maxwell::ProvokingVertex::Last);
     }
 }
 
@@ -3945,16 +3955,21 @@ void BufferCache<P>::UpdateIndexBuffer() {
 
     const GPUVAddr gpu_addr_begin = index_buffer_ref.StartAddress();
     const GPUVAddr gpu_addr_end = index_buffer_ref.EndAddress();
-    const u32 draw_size = (index_buffer_ref.count + index_buffer_ref.first) * u32(index_buffer_ref.FormatSizeInBytes());
+    const u64 draw_size = (u64{index_buffer_ref.count} + index_buffer_ref.first) *
+                          index_buffer_ref.FormatSizeInBytes();
+    const u64 requested_size = (std::min)(draw_size, u64{(std::numeric_limits<u32>::max)()});
+    // C597/C797 removed the legacy index buffer limit registers.
+    const bool native = maxwell3d->GetNativeMacroEngine().native_turing;
+    const u64 size_limit = native ? gpu_memory->MaxContinuousRange(gpu_addr_begin, requested_size)
+                                  : index_buffer_ref.SizeInBytes();
     // The draw macros mark the index buffer dirty on every draw, mostly with the same buffer and
     // another count: the address and the buffer found are kept while the range, the GPU mappings
     // and the buffers are, for any size up to the one the buffer was found for.
     IndexBufferMemo& memo = index_buffer_memo;
     const u64 map_serial = gpu_memory->MapSerial();
-    const u32 address_size = static_cast<u32>(gpu_addr_end - gpu_addr_begin);
-    const u32 size = (std::min)(address_size, draw_size);
+    const u32 size = static_cast<u32>((std::min)(requested_size, size_limit));
     const bool memo_hit = memo.channel == channel_state && memo.memory == gpu_memory &&
-                          memo.begin == gpu_addr_begin && memo.end == gpu_addr_end &&
+                          memo.begin == gpu_addr_begin && (native || memo.end == gpu_addr_end) &&
                           memo.map_serial == map_serial && memo.deletions == buffer_deletions &&
                           size != 0 && size <= memo.found_size &&
                           !Settings::IsGPUFenceBehaviorAccurate(); // FindBuffer waits for writes
@@ -5482,7 +5497,7 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
     }
 
     const bool reads_size_word =
-        !(table_pointer && !is_written) && (!native_pointer || (compute && !is_written));
+        !(table_pointer && !is_written) && (!native_pointer || compute);
     const u64 next_qword = reads_size_word ? gpu_memory->Read<u64>(ssbo_addr + 8) : 0;
     const u32 alignment = runtime.GetStorageBufferAlignment();
     struct CachedBinding {
@@ -5564,10 +5579,11 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
                 const u32 bare = (std::min)(memory_layout_size, cap);
                 // Mario Kart World's lighting passes read past 8 MiB from theirs, inside the size
                 // word after the pointer (Eglantine #609 reads it): capped at 8 MiB those reads
-                // came back zero and lit land and characters too dark. A read-only compute binding
-                // takes a larger size word. Binding to the end of the mapping instead spanned
-                // Ocarina of Time's ~1 GiB heap and backed it with a 1 GiB buffer.
-                if (compute && !is_written && next_qword_is_size && packed_size > bare) {
+                // came back zero and lit land and characters too dark. Kirby Air Riders writes a
+                // 64 MiB page pool through one (#1693). A compute binding takes a larger size word.
+                // Binding to the end of the mapping instead spanned Ocarina of Time's ~1 GiB heap
+                // and backed it with a 1 GiB buffer.
+                if (compute && next_qword_is_size && packed_size > bare) {
                     return (std::min)(packed_size, limit);
                 }
                 return bare;

@@ -186,6 +186,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/logging.h"
 #include "common/memory_detect.h"
 #include "common/nextendo.h"
+#include "common/nextendo_switch2.h"
 #include "common/npln_patch_catalog.h"
 #include "common/scm_rev.h"
 
@@ -401,6 +402,8 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 constexpr int default_mouse_hide_timeout = 2500;
 constexpr int default_input_update_timeout = 1;
+// Without a running game the input drivers only serve menus and hotplug.
+constexpr int idle_input_update_timeout = 16;
 constexpr int EmuThreadStopTimeoutMs = 30'000;
 
 constexpr size_t CopyBufferSize = 1_MiB;
@@ -777,12 +780,23 @@ MainWindow::MainWindow(bool has_broken_vulkan)
             &QFutureWatcher<std::optional<Common::Nextendo::GameCatalog>>::finished, this, [this] {
                 const auto catalog = nextendo_catalog_watcher.result();
                 const auto check = std::exchange(nextendo_version_check, std::nullopt);
-                if (!catalog || !check) {
+                if (!check) {
                     return;
                 }
-                const auto verdict =
-                    Common::Nextendo::CheckGameVersion(*catalog, check->first, check->second);
+                // Switch 2 titles are checked without the catalogue, which doesn't list them.
+                const auto verdict = Common::Nextendo::CheckGameVersion(
+                    catalog.value_or(Common::Nextendo::GameCatalog{}), check->first, check->second);
                 if (!verdict || verdict->kind == Common::Nextendo::VersionVerdict::Kind::Accepted) {
+                    const auto account = Common::Nextendo::LoadAccount(
+                        Service::Account::Nextendo::CurrentProfile(*QtCommon::system));
+                    if (account &&
+                        !Common::Nextendo::MissingSwitch2Scope(check->first, *account).empty()) {
+                        statusBar()->showMessage(
+                            tr("This game plays online through NextRupees. Sign in to Nextendo "
+                               "again in Configure > Network and allow it, then turn on Online "
+                               "play on the NextRupees page of the Nextendo App."),
+                            30000);
+                    }
                     return;
                 }
                 statusBar()->showMessage(
@@ -843,7 +857,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     connect(&mouse_hide_timer, &QTimer::timeout, this, &MainWindow::HideMouseCursor);
     connect(ui->menubar, &QMenuBar::hovered, this, &MainWindow::ShowMouseCursor);
 
-    update_input_timer.setInterval(default_input_update_timeout);
+    update_input_timer.setInterval(idle_input_update_timeout);
     connect(&update_input_timer, &QTimer::timeout, this, &MainWindow::UpdateInputDrivers);
     update_input_timer.start();
 
@@ -1402,13 +1416,15 @@ void MainWindow::InitializeWidgets() {
     game_fps_label = new QLabel();
     game_fps_label->setToolTip(tr("How many frames per second the game is currently displaying. "
                                   "This will vary from game to game and scene to scene."));
+    session_timer_label = new QLabel();
+    session_timer_label->setToolTip(tr("Elapsed time since the game started, including pauses."));
     emu_frametime_label = new QLabel();
     emu_frametime_label->setToolTip(
         tr("Time taken to emulate a Switch frame, not counting framelimiting or v-sync. For "
            "full-speed emulation this should be at most 16.67 ms."));
 
     for (auto& label : {shader_building_label, res_scale_label, emu_speed_label, game_fps_label,
-                        emu_frametime_label}) {
+                        session_timer_label, emu_frametime_label}) {
         label->setVisible(false);
         label->setFrameStyle(QFrame::NoFrame);
         label->setContentsMargins(4, 0, 4, 0);
@@ -3322,6 +3338,67 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         Settings::UpdateGPUAccuracy();
         LOG_INFO(Config, "Applied recommended Pokopia settings after per-game configuration");
     }
+
+    if (title_id == Settings::HyruleWarriorsProgramId &&
+        !asked_recommended_hyrule_warriors_settings) {
+        asked_recommended_hyrule_warriors_settings = true;
+        use_recommended_hyrule_warriors_settings =
+            QMessageBox::question(
+                this, tr("Recommended Hyrule Warriors settings"),
+                tr("Use the recommended settings for Hyrule Warriors: Age of Imprisonment?\n\n"
+                   "Vulkan, 1x resolution, GPU Fast, asynchronous shaders, BC3 ASTC, auto VRAM, "
+                   "docked mode, ScaleForce, and FXAA.\n\n"
+                   "They apply to this title until PhoenixEmu is closed. Your saved settings "
+                   "are not changed."),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) == QMessageBox::Yes;
+        LOG_INFO(Config, "Hyrule Warriors recommended settings accepted: {}",
+                 use_recommended_hyrule_warriors_settings);
+    }
+    if (Settings::ApplyHyruleWarriorsPreset(Settings::values, title_id,
+                                            use_recommended_hyrule_warriors_settings)) {
+        QtCommon::system->ApplySettings();
+        Settings::UpdateGPUAccuracy();
+        LOG_INFO(Config, "Applied recommended Hyrule Warriors settings after per-game configuration");
+    }
+
+    if (title_id == Settings::YoshiProgramId && !asked_recommended_yoshi_settings) {
+        asked_recommended_yoshi_settings = true;
+        use_recommended_yoshi_settings =
+            QMessageBox::question(
+                this, tr("Recommended Yoshi settings"),
+                tr("Use the recommended settings for Yoshi and the Mysterious Book?\n\n"
+                   "Vulkan, 1x resolution, GPU Fast, asynchronous shaders, BC3 ASTC, auto VRAM, "
+                   "docked mode, ScaleForce, and AA off.\n\n"
+                   "They apply to this title until PhoenixEmu is closed. Your saved settings "
+                   "are not changed."),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) == QMessageBox::Yes;
+        LOG_INFO(Config, "Yoshi recommended settings accepted: {}", use_recommended_yoshi_settings);
+    }
+    if (Settings::ApplyYoshiPreset(Settings::values, title_id, use_recommended_yoshi_settings)) {
+        QtCommon::system->ApplySettings();
+        Settings::UpdateGPUAccuracy();
+        LOG_INFO(Config, "Applied recommended Yoshi settings after per-game configuration");
+    }
+
+    if (title_id == Settings::SplatoonRaidersProgramId &&
+        !asked_recommended_splatoon_raiders_settings) {
+        asked_recommended_splatoon_raiders_settings = true;
+        use_recommended_splatoon_raiders_settings =
+            QMessageBox::question(
+                this, tr("Recommended Splatoon Raiders settings"),
+                tr("Use the recommended settings for Splatoon Raiders?\n\n"
+                   "Mailbox VSync.\n\n"
+                   "They apply to Splatoon Raiders until PhoenixEmu is closed. Your saved settings "
+                   "are not changed."),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) == QMessageBox::Yes;
+        LOG_INFO(Config, "Splatoon Raiders recommended settings accepted: {}",
+                 use_recommended_splatoon_raiders_settings);
+    }
+    if (Settings::ApplySplatoonRaidersPreset(Settings::values, title_id,
+                                             use_recommended_splatoon_raiders_settings)) {
+        QtCommon::system->ApplySettings();
+        LOG_INFO(Config, "Applied recommended Splatoon Raiders settings after per-game configuration");
+    }
     PrepareShaderPrecache(title_id, std::filesystem::path{filename.toStdU16String()});
     Settings::LogSettings();
 
@@ -3591,7 +3668,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     if (game_details_panel != nullptr) {
         game_details_panel->hide();
     }
-    status_bar_update_timer.start(500);
     renderer_status_button->setDisabled(true);
     frame_gen_status_button->setDisabled(true);
     upscale_status_button->setDisabled(true);
@@ -3657,6 +3733,10 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
 
     emulation_running = true;
+    update_input_timer.setInterval(default_input_update_timeout);
+    session_timer.start();
+    UpdateSessionTimer();
+    status_bar_update_timer.start(500);
     if (ui->action_Fullscreen->isChecked()) {
         ShowFullscreen();
     } else if (!UISettings::values.preserve_window_size.GetValue() &&
@@ -3684,7 +3764,8 @@ bool MainWindow::OnShutdownBegin() {
         return false;
     }
 
-    if (ui->action_Fullscreen->isChecked()) {
+    // Closing Lichii itself (e.g. Alt+F4) leaves from fullscreen; only Stop returns to the list.
+    if (ui->action_Fullscreen->isChecked() && !close_pending) {
         HideFullscreen();
     }
 
@@ -3713,6 +3794,7 @@ bool MainWindow::OnShutdownBegin() {
     }
 
     QtCommon::system->SetShuttingDown(true);
+    ErrorDisplayRequestExit();
     status_bar_update_timer.stop();
     LOG_INFO(Frontend, "Shutdown requested; waiting for emulation thread");
     discord_rpc->Pause();
@@ -3908,6 +3990,8 @@ void MainWindow::OnEmulationStopped() {
     }
 
     emulation_running = false;
+    update_input_timer.setInterval(idle_input_update_timeout);
+    ErrorDisplayRequestExit();
     nextendo_version_check.reset();
 
     nextendo_social_timer.stop();
@@ -3975,6 +4059,8 @@ void MainWindow::OnEmulationStopped() {
 
     // Disable status bar updates
     status_bar_update_timer.stop();
+    session_timer.invalidate();
+    UpdateSessionTimer();
     shader_building_label->setVisible(false);
     res_scale_label->setVisible(false);
     emu_speed_label->setVisible(false);
@@ -5051,15 +5137,22 @@ void MainWindow::OnSaveConfig() {
 }
 
 void MainWindow::ErrorDisplayDisplayError(QString error_code, QString error_text) {
+    if (!emulation_running || close_pending || QtCommon::system->IsShuttingDown() || error_applet) {
+        return;
+    }
+
     error_applet = new OverlayDialog(render_window, *QtCommon::system, error_code, error_text,
                                      QString{}, tr("OK"), Qt::AlignLeft | Qt::AlignVCenter);
-    SCOPE_EXIT {
-        error_applet->deleteLater();
-        error_applet = nullptr;
-    };
-    error_applet->exec();
-
-    emit ErrorDisplayFinished();
+    error_applet->setWindowModality(Qt::NonModal);
+    error_applet->installEventFilter(this);
+    connect(error_applet, &QDialog::finished, this, [this] {
+        auto* dialog = std::exchange(error_applet, nullptr);
+        dialog->deleteLater();
+        if (emulation_running) {
+            emit ErrorDisplayFinished();
+        }
+    });
+    error_applet->show();
 }
 
 void MainWindow::ErrorDisplayRequestExit() {
@@ -5244,6 +5337,10 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
     const auto aspect_ratio = Layout::EmulationAspectRatio(Settings::values.aspect_ratio.GetValue(),
                                                            float(height) / width);
     const bool single_window = ui->action_Single_Window_Mode->isChecked();
+    QWidget* const target = single_window ? static_cast<QWidget*>(this) : render_window;
+    if (target->isFullScreen()) {
+        return;
+    }
     // Resizing a maximized window leaves it marked as maximized at the new size, stuck in a corner.
     if (single_window && isMaximized()) {
         showNormal();
@@ -5360,7 +5457,6 @@ void MainWindow::ToggleShowGameName() {
     CheckIconSize();
 
     game_list->UpdateIconSizes();
-    game_list->RefreshGameDirectory();
 }
 
 void MainWindow::OnConfigure() {
@@ -5512,6 +5608,7 @@ void MainWindow::OnConfigure() {
     }
 
     UpdateStatusButtons();
+    UpdateSessionTimer();
     controller_dialog->refreshConfiguration();
     QtCommon::system->ApplySettings();
 }
@@ -6463,7 +6560,8 @@ void MainWindow::OnGameListConvertToNup(const std::string& game_path) {
     if (nup_running)
         return;
 
-    const auto root = FileSys::Nup::DumpRootFromMain(game_path);
+    const auto root = FileSys::Nup::DumpRootFromMain(
+        std::filesystem::path{Common::FS::ToU8String(game_path)});
     if (!root)
         return;
     const QString convert_title = tr("Convert to NUP");
@@ -7505,6 +7603,7 @@ void MainWindow::UpdateStatusBar() {
               tr("%1 ms").arg(results.frametime * 1000.0, 0, 'f', 1);
 
     game_fps_label->setText(fpsText);
+    UpdateSessionTimer();
 
     emu_frametime_label->setText(tr("Frame: %1 ms").arg(results.frametime * 1000.0, 0, 'f', 2));
     frame_gen_state = frame_gen.state;
@@ -7569,6 +7668,25 @@ void MainWindow::UpdateStatusBar() {
         in_game_menu_button->setVisible(true);
     }
     firmware_label->setVisible(false);
+}
+
+void MainWindow::UpdateSessionTimer() {
+    if (!session_timer_label) {
+        return;
+    }
+
+    if (!session_timer.isValid() || !UISettings::values.show_session_timer.GetValue()) {
+        session_timer_label->hide();
+        return;
+    }
+
+    const auto seconds = session_timer.elapsed() / 1000;
+    const auto time = QStringLiteral("%1:%2:%3")
+                          .arg(seconds / 3600, 2, 10, QLatin1Char('0'))
+                          .arg((seconds / 60) % 60, 2, 10, QLatin1Char('0'))
+                          .arg(seconds % 60, 2, 10, QLatin1Char('0'));
+    session_timer_label->setText(tr("Run: %1").arg(time));
+    session_timer_label->show();
 }
 
 void MainWindow::SetStatusDetails(bool shown) {
@@ -8480,6 +8598,15 @@ void VolumeButton::wheelEvent(QWheelEvent* event) {
 
 void VolumeButton::ResetMultiplier() {
     scroll_multiplier = 1;
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == error_applet && event->type() == QEvent::Close) {
+        event->ignore();
+        QTimer::singleShot(0, this, &QWidget::close);
+        return true;
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 #ifdef main

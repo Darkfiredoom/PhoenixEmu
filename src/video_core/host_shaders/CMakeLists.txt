@@ -24,6 +24,8 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/bc_encoder.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/astc_bc.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_float.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_blit_color_point.frag
+    ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_depth_stencil_pack.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_srgb_to_linear.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/block_linear_unswizzle_2d.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/blit_color_msaa.frag
@@ -276,10 +278,8 @@ set(FSR3_FLAGS
     -DFFX_FSR3UPSCALER_OPTION_POSTPROCESSLOCKSTATUS_SAMPLERS_USE_DATA_HALF=0
     -DFFX_FSR3UPSCALER_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2
     -DFFX_FSR3UPSCALER_OPTION_REPROJECT_USE_LANCZOS_TYPE=0
-    -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=1
     -DFFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS=1
     -DFFX_FSR3UPSCALER_OPTION_JITTERED_MOTION_VECTORS=0
-    -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=1
 )
 set(FSR3_VARIANTS
     "prepare_inputs|prepare_inputs|none"
@@ -295,6 +295,7 @@ set(FSR3_VARIANTS
     "rcas|rcas|none"
 )
 
+foreach(FSR3_PROFILE IN ITEMS hdr std)
 foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
     string(REPLACE "|" ";" VARIANT_PARTS "${VARIANT}")
     list(GET VARIANT_PARTS 0 FSR3_NAME)
@@ -306,6 +307,15 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
     if (NOT FSR3_DEFINE MATCHES "APPLY_SHARPENING")
         list(APPEND FSR3_DEFINE -DFFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=0)
     endif()
+    if (FSR3_PROFILE STREQUAL "std")
+        # HDR colour with standard (not reversed) depth: Fast Fusion.
+        set(FSR3_PROFILE_FLAGS -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=1
+                               -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=0)
+        string(APPEND FSR3_NAME "_std")
+    else()
+        set(FSR3_PROFILE_FLAGS -DFFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT=1
+                               -DFFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH=1)
+    endif()
     set(FSR3_SOURCE ${FSR3_PASS_DIR}/ffx_fsr3upscaler_${FSR3_PASS}_pass.glsl)
     string(TOUPPER fsr3_upscaler_${FSR3_NAME}_comp_spv FSR3_VARIABLE_NAME)
     set(FSR3_HEADER_FILE ${SHADER_DIR}/fsr3_upscaler_${FSR3_NAME}_comp_spv.h)
@@ -314,7 +324,7 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
             ${FSR3_HEADER_FILE}
         COMMAND
             ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} -S comp -I"${FSR3_GPU_DIR}"
-            -I"${FSR3_GPU_DIR}/fsr3upscaler" ${FSR3_FLAGS} ${FSR3_DEFINE}
+            -I"${FSR3_GPU_DIR}/fsr3upscaler" ${FSR3_FLAGS} ${FSR3_PROFILE_FLAGS} ${FSR3_DEFINE}
             --variable-name ${FSR3_VARIABLE_NAME} -o ${FSR3_HEADER_FILE} ${FSR3_SOURCE}
             --target-env ${SPIR_V_VERSION}
         MAIN_DEPENDENCY
@@ -323,6 +333,7 @@ foreach(VARIANT IN ITEMS ${FSR3_VARIANTS})
             ${FSR3_GPU_FILES}
     )
     set(SHADER_HEADERS ${SHADER_HEADERS} ${FSR3_HEADER_FILE})
+endforeach()
 endforeach()
 
 # AMD FidelityFX frame generation (FSR 3.1.4's optical flow and frame interpolation, from the same

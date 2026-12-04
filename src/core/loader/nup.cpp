@@ -355,8 +355,11 @@ std::vector<FileSys::Patch> AppLoader_NUP::GetCarriedPatches() const {
     }
     std::vector<u64> addons;
     for (const auto& package : nup->GetPackages()) {
+        const u64 pkg_base = FileSys::GetBaseTitleID(package.title_id);
+        const u64 alt_base = AlternateAddonApplicationId();
         if (package.kind == NupContainer::PackageKind::Addon &&
-            FileSys::GetBaseTitleID(package.title_id) == FileSys::GetBaseTitleID(base_title_id) &&
+            (pkg_base == FileSys::GetBaseTitleID(base_title_id) ||
+             (alt_base != 0 && pkg_base == alt_base)) &&
             std::find(addons.begin(), addons.end(), package.title_id) == addons.end()) {
             addons.push_back(package.title_id);
         }
@@ -390,15 +393,43 @@ ResultStatus AppLoader_NUP::ReadCarriedPatches(std::vector<FileSys::Patch>& out_
     return ResultStatus::Success;
 }
 
+u64 AppLoader_NUP::AlternateAddonApplicationId() const {
+    const u64 native_base = FileSys::GetBaseTitleID(base_title_id);
+    const u64 legacy_base = FileSys::GetSwitch1ApplicationID(native_base);
+    if (native_base == legacy_base || (base_title_id & 0xF) == 0) {
+        return 0;
+    }
+    return legacy_base;
+}
+
 ResultStatus AppLoader_NUP::ReadAddOnTitleIds(std::vector<u64>& out_title_ids) {
     if (nup->GetStatus() != ResultStatus::Success) {
         return nup->GetStatus();
     }
+    const u64 native_base = FileSys::GetBaseTitleID(base_title_id);
+    const u64 alt_base = AlternateAddonApplicationId();
     for (const auto& package : nup->GetPackages()) {
-        if (package.kind == NupContainer::PackageKind::Addon &&
-            std::find(out_title_ids.begin(), out_title_ids.end(), package.title_id) ==
-                out_title_ids.end()) {
+        if (package.kind != NupContainer::PackageKind::Addon) {
+            continue;
+        }
+        const u64 pkg_base = FileSys::GetBaseTitleID(package.title_id);
+        if (pkg_base != native_base && (alt_base == 0 || pkg_base != alt_base)) {
+            continue;
+        }
+        if (std::find(out_title_ids.begin(), out_title_ids.end(), package.title_id) ==
+            out_title_ids.end()) {
             out_title_ids.push_back(package.title_id);
+        }
+        // Alias missing counterpart ID for Switch 2 Editions so either lookup resolves it.
+        if (alt_base != 0 && package.title_id == FileSys::GetAOCBaseTitleID(pkg_base) +
+                                                     FileSys::GetAOCID(package.title_id)) {
+            const u64 counterpart =
+                FileSys::GetAOCBaseTitleID(pkg_base == native_base ? alt_base : native_base) +
+                FileSys::GetAOCID(package.title_id);
+            if (std::find(out_title_ids.begin(), out_title_ids.end(), counterpart) ==
+                out_title_ids.end()) {
+                out_title_ids.push_back(counterpart);
+            }
         }
     }
     return ResultStatus::Success;
@@ -408,7 +439,10 @@ ResultStatus AppLoader_NUP::ReadAddOnRomFS(u64 title_id, FileSys::VirtualFile& o
     if (nup->GetStatus() != ResultStatus::Success) {
         return nup->GetStatus();
     }
-    if (FileSys::GetBaseTitleID(title_id) != FileSys::GetBaseTitleID(base_title_id) ||
+    const u64 native_base = FileSys::GetBaseTitleID(base_title_id);
+    const u64 alt_base = AlternateAddonApplicationId();
+    const u64 req_base = FileSys::GetBaseTitleID(title_id);
+    if ((req_base != native_base && (alt_base == 0 || req_base != alt_base)) ||
         IsAddonDisabled(base_title_id, "DLC")) {
         return ResultStatus::ErrorNoRomFS;
     }
@@ -417,13 +451,26 @@ ResultStatus AppLoader_NUP::ReadAddOnRomFS(u64 title_id, FileSys::VirtualFile& o
         out_file = it->second;
         return ResultStatus::Success;
     }
+    const u64 counterpart =
+        alt_base != 0 && title_id == FileSys::GetAOCBaseTitleID(req_base) + FileSys::GetAOCID(title_id)
+            ? FileSys::GetAOCBaseTitleID(req_base == native_base ? alt_base : native_base) +
+                  FileSys::GetAOCID(title_id)
+            : 0;
     std::optional<std::size_t> index;
     const auto& packages = nup->GetPackages();
-    for (std::size_t i = 0; i < packages.size(); ++i) {
-        if (packages[i].kind == NupContainer::PackageKind::Addon &&
-            packages[i].title_id == title_id &&
-            (!index || packages[i].version > packages[*index].version)) {
-            index = i;
+    for (const u64 target_id : {title_id, counterpart}) {
+        if (target_id == 0) {
+            continue;
+        }
+        for (std::size_t i = 0; i < packages.size(); ++i) {
+            if (packages[i].kind == NupContainer::PackageKind::Addon &&
+                packages[i].title_id == target_id &&
+                (!index || packages[i].version > packages[*index].version)) {
+                index = i;
+            }
+        }
+        if (index) {
+            break;
         }
     }
     const auto directory = index ? nup->GetRomFSDir(*index) : FileSys::VirtualDir{};
@@ -480,8 +527,39 @@ ResultStatus AppLoader_NUP::ReadProgramIds(std::vector<u64>& out_program_ids) {
     if (!has_program) {
         return ResultStatus::ErrorNotInitialized;
     }
-    out_program_ids.push_back(base_title_id);
+    for (const auto& package : nup->GetPackages()) {
+        if (package.kind != NupContainer::PackageKind::Addon && package.title_id != 0 &&
+            std::find(out_program_ids.begin(), out_program_ids.end(), package.title_id) ==
+                out_program_ids.end()) {
+            out_program_ids.push_back(package.title_id);
+        }
+    }
+    if (out_program_ids.empty()) {
+        out_program_ids.push_back(base_title_id);
+    }
     return ResultStatus::Success;
+}
+
+ResultStatus AppLoader_NUP::ReadProgramRomFS(u64 program_id, FileSys::VirtualFile& out_file) {
+    if (!has_program) {
+        return ResultStatus::ErrorNotInitialized;
+    }
+    if (program_id == base_title_id) {
+        return ReadRomFS(out_file);
+    }
+    std::scoped_lock lock{addon_romfs_mutex};
+    const auto base_idx = nup->FindBasePackage(program_id);
+    const auto upd_idx = nup->FindBestUpdatePackage(program_id);
+    const FileSys::VirtualDir base_dir = base_idx ? nup->GetRomFSDir(*base_idx)
+                                                  : FileSys::VirtualDir{};
+    const FileSys::VirtualDir upd_dir = upd_idx ? nup->GetRomFSDir(*upd_idx)
+                                                : FileSys::VirtualDir{};
+    const auto merged = FileSys::NupContainer::MergeShadowDirs(base_dir, upd_dir);
+    if (merged == nullptr) {
+        return ResultStatus::ErrorNoRomFS;
+    }
+    out_file = FileSys::CreateRomFS(merged);
+    return out_file != nullptr ? ResultStatus::Success : ResultStatus::ErrorNoRomFS;
 }
 
 ResultStatus AppLoader_NUP::ReadIcon(std::vector<u8>& buffer) {

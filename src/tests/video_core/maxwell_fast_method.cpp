@@ -130,6 +130,10 @@ constexpr std::array<u32, 16> executable_methods{
     Maxwell3D::RootTables::LoadMethod,
 };
 
+constexpr u64 ReplayWord(u32 method, u32 argument) {
+    return (u64{method} << 8) | (u64{argument} << 32);
+}
+
 struct Fixture {
     ScopedSystemTestContext context;
     Core::System system;
@@ -368,17 +372,15 @@ TEST_CASE("Maxwell3D constant buffer word runs match single CallMethod writes",
             break;
         default: {
             const u32 count = 1 + rng() % 64;
-            std::vector<u32> methods(count);
-            std::vector<u32> arguments(count);
+            std::vector<u64> entries(count);
             const u32 first = CbData + rng() % 16;
             for (u32 i = 0; i < count; ++i) {
-                methods[i] = rng() % 2 == 0 ? first : CbData + (first - CbData + i) % 16;
-                arguments[i] = rng() % 2 == 0 ? rng() : rng() % 4;
+                const u32 method = rng() % 2 == 0 ? first : CbData + (first - CbData + i) % 16;
+                const u32 argument = rng() % 2 == 0 ? rng() : rng() % 4;
+                entries[i] = ReplayWord(method, argument);
+                f.slow.CallMethod(f.system, method, argument, true);
             }
-            for (u32 i = 0; i < count; ++i) {
-                f.slow.CallMethod(f.system, methods[i], arguments[i], true);
-            }
-            f.fast.CallConstBufferWords(f.system, methods.data(), arguments.data(), count);
+            f.fast.ReplayConstBufferWords(f.system, entries);
             break;
         }
         }
@@ -700,12 +702,17 @@ TEST_CASE("Maxwell3D fast method dispatch cost", "[.][maxwell_fast_method_bench]
     // Three constant buffer words (a draw macro's c[0][0x640..0x648]) one by one or as a run.
     constexpr std::array<u32, 3> methods{CbData, CbData + 1, CbData + 2};
     constexpr std::array<u32, 3> arguments{1, 2, 3};
+    constexpr std::array entries{
+        ReplayWord(methods[0], arguments[0]),
+        ReplayWord(methods[1], arguments[1]),
+        ReplayWord(methods[2], arguments[2]),
+    };
     const auto words = [&](bool as_run) {
         const auto start = std::chrono::steady_clock::now();
         for (u32 i = 0; i < 1'000'000; ++i) {
             f.fast.CallMethod(f.system, CbOffset, 0x640, true);
             if (as_run) {
-                f.fast.CallConstBufferWords(f.system, methods.data(), arguments.data(), 3);
+                f.fast.ReplayConstBufferWords(f.system, entries);
             } else {
                 for (u32 w = 0; w < 3; ++w) {
                     f.fast.CallMethod(f.system, methods[w], arguments[w], true);

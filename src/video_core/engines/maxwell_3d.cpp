@@ -82,6 +82,8 @@ void Maxwell3D::InitializeRegisterDefaults() {
     // Reset all registers to zero
     std::memset(&regs, 0, sizeof(regs));
 
+    regs.sample_mask_pos = {~0u, ~0u, ~0u, ~0u};
+
     // Depth range near/far is not always set, but is expected to be the default 0.0f, 1.0f. This is
     // needed for ARMS.
     for (auto& viewport : regs.viewports) {
@@ -312,11 +314,13 @@ u32 Maxwell3D::GetMaxCurrentVertices() {
 
 size_t Maxwell3D::EstimateIndexBufferSize() {
     GPUVAddr start_address = regs.index_buffer.StartAddress();
-    GPUVAddr end_address = regs.index_buffer.EndAddress();
     auto const byte_size = regs.index_buffer.FormatSizeInBytes();
     auto const max_size = 1ull << (byte_size * CHAR_BIT);
-    auto const upper_cap = GetMaxCurrentVertices() * 4 * byte_size;
-    auto const lower_cap = std::min<size_t>(size_t(end_address - start_address), upper_cap);
+    const u64 upper_cap = u64{GetMaxCurrentVertices()} * 4 * byte_size;
+    if (GetNativeMacroEngine().native_turing) {
+        return memory_manager.MaxContinuousRange(start_address, upper_cap) / byte_size;
+    }
+    auto const lower_cap = (std::min<u64>)(regs.index_buffer.SizeInBytes(), upper_cap);
     return std::min<size_t>(memory_manager.GetMemoryLayoutSize(start_address, byte_size * max_size) / byte_size, lower_cap);
 }
 
@@ -704,30 +708,33 @@ void Maxwell3D::VerifyCallMethod(Core::System& system, u32 method, u32 method_ar
               shadow_state.reg_array[method], flag_differences);
 }
 
-void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
-                                     const u32* arguments, u32 count) {
+void Maxwell3D::ReplayConstBufferWords(Core::System& system, std::span<const u64> entries) {
+    DEBUG_ASSERT(entries.size() <= MaxConstBufferBatch);
+    const auto method_of = [](u64 word) { return static_cast<u32>((word >> 8) & 0xffff); };
+    const auto argument_of = [](u64 word) { return static_cast<u32>(word >> 32); };
     const u32 offset = regs.const_buffer.offset;
-    const u64 bytes = u64{count} * sizeof(u32);
+    const u64 bytes = entries.size() * sizeof(u32);
     const GPUVAddr address = regs.const_buffer.Address();
     // Keep per-word translation across device pages and per-word clipping at buffer limits.
     if (!fast_maxwell3d || executing_macro != 0 || address == 0 ||
         offset > regs.const_buffer.size || bytes > regs.const_buffer.size - offset ||
         bytes > Core::DEVICE_PAGESIZE - ((address + offset) & Core::DEVICE_PAGEMASK)) {
-        for (u32 i = 0; i < count; ++i) {
-            CallMethod(system, methods[i], arguments[i], true);
+        for (const u64 entry : entries) {
+            CallMethod(system, method_of(entry), argument_of(entry), true);
         }
         return;
     }
-    std::array<u32, 64> values;
+    std::array<u32, MaxConstBufferBatch> values;
     const bool replay = shadow_state.shadow_ram_control == Regs::ShadowRamControl::Replay;
-    for (u32 i = 0; i < count; ++i) {
-        values[i] = replay ? shadow_state.reg_array[methods[i]] : arguments[i];
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const u64 entry = entries[i];
+        values[i] = replay ? shadow_state.reg_array[method_of(entry)] : argument_of(entry);
     }
     if (perf_verify) {
-        for (u32 i = 0; i < count; ++i) {
-            CallMethod(system, methods[i], arguments[i], true);
+        for (const u64 entry : entries) {
+            CallMethod(system, method_of(entry), argument_of(entry), true);
         }
-        std::array<u32, 64> written;
+        std::array<u32, MaxConstBufferBatch> written;
         const bool mapped = memory_manager.IsFullyMappedRange(address + offset, bytes);
         if (mapped) {
             memory_manager.ReadBlockUnsafe(address + offset, written.data(), bytes);
@@ -739,7 +746,7 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
                 LOG_ERROR(HW_GPU,
                           "Nx2Perf method: {} constant buffer words at {:#x}+{:#x}: offset {:#x}, "
                           "expected {:#x}, memory {}",
-                          count, address, offset, regs.const_buffer.offset, offset + bytes,
+                          entries.size(), address, offset, regs.const_buffer.offset, offset + bytes,
                           mapped && std::memcmp(written.data(), values.data(), bytes) != 0
                               ? "differs"
                               : "matches");
@@ -748,21 +755,23 @@ void Maxwell3D::CallConstBufferWords(Core::System& system, const u32* methods,
         return;
     }
     // Counted and timed as CallMethod counts and times each word (EDEN_NX2_GPU_PROFILE).
-    const VideoCommon::Nx2Profile::SampledScope scope{VideoCommon::Nx2Profile::Zone::Method, count};
+    const VideoCommon::Nx2Profile::SampledScope scope{
+        VideoCommon::Nx2Profile::Zone::Method, static_cast<u32>(entries.size())};
     const bool profile = VideoCommon::Nx2Profile::Enabled();
     // As CallMethodFast for each word: the first may issue a deferred draw, before any upload.
-    for (u32 i = 0; i < count; ++i) {
+    for (const u64 entry : entries) {
+        const u32 method = method_of(entry);
+        const u32 argument = argument_of(entry);
         if (profile) [[unlikely]] {
-            VideoCommon::Nx2Profile::CountRegisterWrite(methods[i],
-                                                        regs.reg_array[methods[i]] == arguments[i]);
+            VideoCommon::Nx2Profile::CountRegisterWrite(method, regs.reg_array[method] == argument);
         }
-        ProcessDirtyRegisters(methods[i], ProcessShadowRam(methods[i], arguments[i]));
+        ProcessDirtyRegisters(method, ProcessShadowRam(method, argument));
     }
     const VideoCommon::Nx2Profile::FineScope upload_scope{VideoCommon::Nx2Profile::Zone::CbUpload};
     if (VideoCommon::Nx2FastDraw::Enabled()) {
         NoteFastDrawConstantData(address + offset, address + offset + bytes);
     }
-    memory_manager.WriteWordsCached(address + offset, values.data(), count);
+    memory_manager.WriteWordsCached(address + offset, values.data(), entries.size());
     regs.const_buffer.offset += static_cast<u32>(bytes);
 }
 
@@ -934,13 +943,16 @@ void Maxwell3D::ProcessQueryGet() {
         static_cast<VideoCommon::QueryType>(regs.report_semaphore.query.report.Value());
     const u32 payload = regs.report_semaphore.payload;
     const u32 subreport = regs.report_semaphore.query.sub_report;
-    if (VideoCommon::Nx2FastDraw::Enabled()) {
+    const auto operation = regs.report_semaphore.query.operation.Value();
+    if (VideoCommon::Nx2FastDraw::Enabled() &&
+        (operation == Regs::ReportSemaphore::Operation::Release ||
+         operation == Regs::ReportSemaphore::Operation::ReportOnly)) {
         // The release lands in guest memory: a short one writes the payload, a long one the
         // 16-byte report.
         const u64 bytes = regs.report_semaphore.query.short_query != 0 ? 4 : 16;
         NoteFastDrawConstantData(sequence_address, sequence_address + bytes);
     }
-    switch (regs.report_semaphore.query.operation) {
+    switch (operation) {
     case Regs::ReportSemaphore::Operation::Release:
         if (regs.report_semaphore.query.short_query != 0) {
             flags |= VideoCommon::QueryPropertiesFlags::IsAFence;

@@ -25,6 +25,7 @@
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/ips_layer.h"
 #include "core/file_sys/patch_manager.h"
+#include "core/file_sys/yoshi_patch.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/vfs/vfs_cached.h"
@@ -993,9 +994,34 @@ std::vector<u8> PatchManager::PatchNSO(const std::vector<u8>& nso, const std::st
 
     LOG_INFO(Loader, "Patching NSO for name={}, build_id={}", name, build_id);
 
+    const auto patch_yoshi = [&](std::vector<u8>& out) {
+        if (Settings::values.yoshi_patch.GetValue() &&
+            title_id == Settings::YoshiProgramId && name == "main") {
+            const auto resolution = Settings::values.yoshi_patch_resolution.GetValue();
+            const auto anti_aliasing = Settings::values.yoshi_patch_anti_aliasing.GetValue();
+            if (ApplyYoshiPatch(out, title_id, build_id, resolution, anti_aliasing)) {
+                LOG_INFO(Loader, "    - Applying built-in Yoshi fixed-resolution patch: {} {}",
+                         YoshiResolutionNames[static_cast<size_t>(resolution)],
+                         YoshiAntiAliasingNames[static_cast<size_t>(anti_aliasing)]);
+            } else {
+                LOG_WARNING(Loader,
+                            "Yoshi fixed-resolution patch skipped: unsupported build, mode or "
+                            "instructions ({})",
+                            build_id);
+            }
+        }
+    };
+
     const auto load_dir = GetModificationLoadRoot();
     if (load_dir == nullptr) {
         LOG_ERROR(Loader, "Cannot load mods for invalid title_id={:016X}", title_id);
+        if (Settings::values.yoshi_patch.GetValue() &&
+            title_id == Settings::YoshiProgramId && name == "main") {
+            auto base = nso;
+            patch_yoshi(base);
+            std::memcpy(base.data(), &header, sizeof(header));
+            return base;
+        }
         return nso;
     }
 
@@ -1144,6 +1170,7 @@ std::vector<u8> PatchManager::PatchNSO(const std::vector<u8>& nso, const std::st
     }
 
     ApplyOcarinaFsrPreset(title_id, name, build_id, out);
+    patch_yoshi(out);
 
     if (out.size() < sizeof(Loader::NSOHeader)) {
         return nso;
@@ -1161,7 +1188,10 @@ bool PatchManager::HasNSOPatch(const BuildID& build_id_, std::string_view name) 
 
     if (std::ranges::any_of(BUILTIN_PATCHES, [&](const BuiltinPatch& patch) {
             return patch.title_id == title_id && patch.module == name;
-        })) {
+        }) ||
+        (Settings::values.yoshi_patch.GetValue() &&
+         title_id == Settings::YoshiProgramId && name == "main" &&
+         build_id == YoshiPatchBuildId)) {
         return true;
     }
 

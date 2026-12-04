@@ -762,6 +762,13 @@ struct Values {
     SwitchableSetting<bool> mkw_dynamic_fps{linkage, false, "mkw_dynamic_fps",
                                             Category::RendererAdvanced};
 
+    // Yoshi and the Mysterious Book: built-in fixed-resolution and AA patch (Add-Ons tab).
+    SwitchableSetting<bool> yoshi_patch{linkage, false, "yoshi_4k_patch", Category::System};
+    SwitchableSetting<YoshiPatchResolution> yoshi_patch_resolution{
+        linkage, YoshiPatchResolution::Res2160p, "yoshi_patch_resolution", Category::System};
+    SwitchableSetting<YoshiPatchAntiAliasing> yoshi_patch_anti_aliasing{
+        linkage, YoshiPatchAntiAliasing::None, "yoshi_patch_anti_aliasing", Category::System};
+
     SwitchableSetting<bool> use_reactive_flushing{linkage,
                                                   false,
                                                   "use_reactive_flushing",
@@ -1215,6 +1222,7 @@ std::string GetTimeZoneString(TimeZone time_zone);
 void LogSettings();
 
 void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info);
+bool ResolutionScaleLockedTo1X(u64 program_id);
 void UpdateRescalingInfo(u64 program_id = 0);
 
 // Restore the global state of all applicable settings in the Values struct

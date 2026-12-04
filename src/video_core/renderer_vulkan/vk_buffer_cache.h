@@ -16,6 +16,7 @@
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
+#include "video_core/buffer_cache/texel_view_cache.h"
 #include "video_core/buffer_cache/upload_order.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
@@ -43,7 +44,11 @@ public:
     explicit Buffer(BufferCacheRuntime& runtime, VAddr cpu_addr_, u64 size_bytes_,
                     bool sparse_compatible_);
 
-    [[nodiscard]] VkBufferView View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format);
+    /// A texel buffer view a binding will use, with the stamp it refreshes where its binding is
+    /// recorded, since a tick can complete in between.
+    using TexelView = VideoCommon::TexelViewCache<vk::BufferView>::BoundView;
+
+    [[nodiscard]] TexelView View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format);
 
     [[nodiscard]] VkBuffer Handle() const noexcept {
         return *buffer;
@@ -91,17 +96,11 @@ public:
     }
 
 private:
-    struct BufferView {
-        u32 offset;
-        u32 size;
-        VideoCore::Surface::PixelFormat format;
-        vk::BufferView handle;
-    };
-
     const Device* device{};
+    BufferCacheRuntime* runtime{};
     Scheduler* scheduler{};
     vk::Buffer buffer;
-    std::vector<BufferView> views;
+    VideoCommon::TexelViewCache<vk::BufferView> views;
     VideoCommon::SubmissionUses uses;
     VkDeviceAddress device_address{};
     bool is_null{};
@@ -116,8 +115,7 @@ private:
     u32 noted_cursor{};
 };
 
-class QuadArrayIndexBuffer;
-class QuadStripIndexBuffer;
+class QuadIndexBuffer;
 
 class BufferCacheRuntime {
     friend Buffer;
@@ -153,6 +151,11 @@ public:
 
     /// Waits for a submitted tick without flushing: safe on threads other than the GPU thread.
     void WaitSubmittedTick(u64 tick);
+
+    /// Retires a swept texel buffer view for delayed destruction.
+    void RetireTexelView(vk::BufferView&& view) {
+        retired_texel_views.Push(std::move(view));
+    }
 
     /// `location`: the caller, for the stutter trace's full-wait log.
     void Finish(std::source_location location = std::source_location::current());
@@ -216,10 +219,11 @@ public:
 
     void ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t size, u32 value);
 
-    void BindIndexBuffer(PrimitiveTopology topology, IndexFormat index_format, u32 num_indices,
-                         u32 base_vertex, VkBuffer buffer, u32 offset, u32 size);
+    void BindIndexBuffer(PrimitiveTopology topology, IndexFormat index_format, u32 first_index,
+                         u32 num_indices, VkBuffer buffer, u32 offset, u32 size, bool provoke_last);
 
-    void BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count);
+    void BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count, bool provoke_last);
+    void BindGeneratedIndexBuffer(const StagingBufferRef& indices);
 
     bool WidensUint8IndicesOnHost() const {
         return device.IsMoltenVK() && !device.IsExtIndexTypeUint8Supported();
@@ -345,9 +349,21 @@ public:
             format = VideoCore::Surface::PixelFormat::R8_UNORM;
         }
         NoteCheckUse(buffer.Handle(), offset, size, UploadReorderCheck::Source::Texel);
-        guest_descriptor_queue.AddTexelBuffer(buffer.View(offset, size, format),
-                                              buffer.DeviceAddress(), offset, size,
-                                              TexelBufferFormat(format));
+        if (guest_descriptor_queue.UsesDescriptorBuffer()) {
+            guest_descriptor_queue.AddTexelBuffer(VK_NULL_HANDLE, {}, buffer.DeviceAddress(),
+                                                  offset, size, TexelBufferFormat(format));
+            return;
+        }
+        if (buffer.Handle() == VK_NULL_HANDLE) {
+            guest_descriptor_queue.AddTexelBuffer(VK_NULL_HANDLE);
+            return;
+        }
+        const Buffer::TexelView view = buffer.View(offset, size, format);
+        if (view.handle != VK_NULL_HANDLE) {
+            guest_descriptor_queue.AddTexelBuffer(view.handle, view.stamp);
+        } else {
+            guest_descriptor_queue.RejectTexelBuffer();
+        }
     }
 
     bool ShouldLimitDynamicStorageBuffers() const {
@@ -391,8 +407,8 @@ private:
     StagingBufferPool& staging_pool;
     GuestDescriptorQueue& guest_descriptor_queue;
 
-    std::shared_ptr<QuadArrayIndexBuffer> quad_array_index_buffer;
-    std::shared_ptr<QuadStripIndexBuffer> quad_strip_index_buffer;
+    std::array<std::shared_ptr<QuadIndexBuffer>, 2> quad_array_index_buffers;
+    std::array<std::shared_ptr<QuadIndexBuffer>, 2> quad_strip_index_buffers;
 
     vk::Buffer null_buffer;
 
@@ -407,6 +423,13 @@ private:
         std::optional<u64> tick{};
     };
     std::deque<RetiredSparseSource> retired_sparse_sources;
+
+    /// Swept texel buffer views keep their driver objects this many frame ticks before they are
+    /// destroyed, so a view a draw still reads cannot be freed by a sweep that ran a tick early.
+    static constexpr size_t TEXEL_VIEW_TICKS_TO_DESTROY = 8;
+    VideoCommon::DelayedDestructionRing<vk::BufferView, TEXEL_VIEW_TICKS_TO_DESTROY>
+        retired_texel_views;
+
     MultiRangeBufferCache multi_range_buffers;
     boost::container::small_vector<MultiRangeSource, 16> multi_range_sources;
     VkDeviceSize multi_range_total{};

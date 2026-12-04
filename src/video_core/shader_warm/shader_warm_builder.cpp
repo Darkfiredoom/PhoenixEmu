@@ -529,6 +529,9 @@ Result BuildWarmFilesWith(Core::System& system, const fs::path& game_path, u64 t
         steps.Advance("RomFS file classification and header probing", files.size());
         std::vector<ArchiveFile> package_effects;
         for (auto& file : files) {
+            if (stop.stop_requested()) {
+                return fail("Stopped");
+            }
             switch (ClassifyGameFile(file.path)) {
             case GameFileKind::ShaderArchive:
                 archives.push_back(file);

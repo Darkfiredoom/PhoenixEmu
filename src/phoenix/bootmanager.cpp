@@ -142,7 +142,6 @@ GRenderWindow::GRenderWindow(MainWindow* parent,
 
     mouse_update_timer.setInterval(default_mouse_update_timeout);
     connect(&mouse_update_timer, &QTimer::timeout, this, &GRenderWindow::UpdateMouse);
-    mouse_update_timer.start();
 }
 
 void GRenderWindow::ExecuteProgram(std::size_t program_index) {
@@ -772,8 +771,10 @@ bool GRenderWindow::InitRenderTarget() {
     // Reset minimum required size to avoid resizing issues on the main window after restarting.
     setMinimumSize(1, 1);
 
-    // A separate render window keeps the size it was restored to when the user asked for that.
-    if (!isWindow() || !UISettings::values.preserve_window_size.GetValue()) {
+    // A separate render window keeps the size it was restored to when the user asked for that,
+    // and Wayland drops a window out of fullscreen/maximized when the client resizes it.
+    if ((!isWindow() || !UISettings::values.preserve_window_size.GetValue()) && !isFullScreen() &&
+        !isMaximized()) {
         resize(target_width, target_height);
     }
 
@@ -781,14 +782,18 @@ bool GRenderWindow::InitRenderTarget() {
     OnFramebufferSizeChanged();
     BackupGeometry();
 
-    if (Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLSL ||
-        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLASM ||
-        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV)
-        return LoadOpenGL();
+    if ((Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLSL ||
+         Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_GLASM ||
+         Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::OpenGL_SPIRV) &&
+        !LoadOpenGL()) {
+        return false;
+    }
+    mouse_update_timer.start();
     return true;
 }
 
 void GRenderWindow::ReleaseRenderTarget() {
+    mouse_update_timer.stop();
     if (child_widget) {
         layout()->removeWidget(child_widget);
         child_widget->deleteLater();

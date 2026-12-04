@@ -183,6 +183,16 @@ RenderPassKey MakeRenderPassKey(const FixedPipelineState& state, const Device& d
     const bool has_color = std::ranges::any_of(key.color_formats, [](PixelFormat format) {
         return format != PixelFormat::Invalid;
     });
+    if (state.depth_enabled) {
+        const auto raster_mode = MaxwellToVK::RasterSampleMode(device, state.msaa_mode,
+                                                              state.coverage_raster_mode, true);
+        const auto depth_samples = MaxwellToVK::MsaaMode(raster_mode);
+        if (!has_color) {
+            key.samples = depth_samples;
+        } else if (depth_samples != key.samples) {
+            key.depth_samples = depth_samples;
+        }
+    }
     key.resolve_color =
         key.samples != VK_SAMPLE_COUNT_1_BIT && has_color && device.IsTiler();
     return key;
@@ -231,7 +241,7 @@ bool Passes(const std::array<bool, NUM_STAGES>& stages,
     return true;
 }
 
-using ConfigureFuncPtr = bool (*)(GraphicsPipeline*, bool);
+using ConfigureFuncPtr = bool (*)(GraphicsPipeline*, bool, bool);
 
 template <typename Spec, typename... Specs>
 ConfigureFuncPtr FindSpec(const std::array<bool, NUM_STAGES>& stages,
@@ -413,6 +423,10 @@ GraphicsPipeline::GraphicsPipeline(
         num_descriptor_entries += NumDescriptorEntries(*info);
     }
     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
+    selects_viewport = std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
+        return info.stores[Shader::IR::Attribute::ViewportIndex] ||
+               info.stores[Shader::IR::Attribute::ViewportMask];
+    });
     // The guest leaves render target components the fragment shader doesn't output untouched,
     // while Vulkan writes undefined values to them (AMD writes garbage), so they are masked out.
     for (size_t rt = 0; rt < Maxwell::NumRenderTargets; ++rt) {
@@ -670,7 +684,7 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
 }
 
 template <typename Spec>
-bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices) {
     boost::container::small_vector<VideoCommon::ImageViewInOut, 160> views;
     boost::container::small_vector<VideoCommon::SamplerId, 96> samplers;
     boost::container::small_vector<ComputedHandle, 16> computed_handles;
@@ -959,6 +973,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         }
         ReportTextureMemo();
     }
+    const u64 bound_view_serial = texture_cache.ImageViewRemovalSerial();
     if (RecordingSampledTextures()) {
         sampled_images.clear();
         size_t view_index{};
@@ -1093,7 +1108,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         Profile::Scope scope{Profile::Zone::UpdateBuffers};
         buffer_cache.UpdateGraphicsBuffers(is_indexed);
         const Profile::FineScope geometry_scope{Profile::Zone::GeometryBuffers};
-        buffer_cache.BindHostGeometryBuffers(is_indexed);
+        buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
     }
 
     {
@@ -1146,6 +1161,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     }
     if (captured_delta) {
         kept_rescaling = rescaling.Data();
+        kept_rectangles = rescaling.RectangleTextures();
         kept_scale_epoch = texture_cache.ScaleEpoch();
         kept_images_valid = true;
     }
@@ -1173,7 +1189,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         Profile::Scope scope{Profile::Zone::RenderTargets};
         texture_cache.UpdateRenderTargets(false);
         const std::span<const VideoCommon::ImageViewInOut> view_span{views.data(), views.size()};
-        texture_cache.CheckFeedbackLoop(view_span);
+        texture_cache.CheckFeedbackLoop(view_span, bound_view_serial);
         if (scheduler.HasFragmentBarrier() &&
             (scheduler.RenderPassHasStores() || texture_cache.SamplesRenderTarget(view_span))) {
             scheduler.RequestOutsideRenderPassOperationContext();
@@ -1187,7 +1203,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     }
     if (scheduler.CurrentTick() != geometry_tick) {
         const BufferArena::SideScope side;
-        buffer_cache.BindHostGeometryBuffers(is_indexed);
+        buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
         if (buffer_cache.any_buffer_uploaded) {
             buffer_cache.runtime.PostCopyBarrier();
             buffer_cache.any_buffer_uploaded = false;
@@ -1235,8 +1251,9 @@ bool GraphicsPipeline::ComputedHandlesChanged() const {
     return false;
 }
 
-bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
+bool GraphicsPipeline::ConfigureDelta(bool is_indexed, bool use_generated_indices) {
     namespace Profile = VideoCommon::Nx2Profile;
+    const u64 bound_view_serial = texture_cache.ImageViewRemovalSerial();
     // ConfigureImpl without reading handles and resolving image views, samplers and texture
     // buffers: the buffers are resolved, synchronized and bound as it does.
     buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
@@ -1261,7 +1278,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     {
         Profile::Scope scope{Profile::Zone::UpdateBuffers};
         buffer_cache.UpdateGraphicsBuffers(is_indexed);
-        buffer_cache.BindHostGeometryBuffers(is_indexed);
+        buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
     }
     {
         Profile::Scope scope{Profile::Zone::DescriptorAcquire};
@@ -1280,11 +1297,13 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
         std::vector<DescriptorUpdateEntry> entries;
         std::array<std::pair<u32, u32>, NUM_STAGES> ranges;
         std::array<u32, Shader::Backend::SPIRV::NUM_TEXTURE_AND_IMAGE_SCALING_WORDS> rescaling;
+        std::array<u32, Shader::Backend::SPIRV::NUM_TEXTURE_SCALING_WORDS> rectangles;
     };
     std::optional<Kept> verify_kept;
     if (!replay_images) {
         if (kept_usable) {
-            verify_kept.emplace(std::move(kept_image_entries), kept_image_ranges, kept_rescaling);
+            verify_kept.emplace(std::move(kept_image_entries), kept_image_ranges, kept_rescaling,
+                                kept_rectangles);
         }
         kept_image_entries.clear();
     }
@@ -1319,9 +1338,11 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     }
     if (replay_images) {
         rescaling.Assign(kept_rescaling);
+        rescaling.AssignRectangles(kept_rectangles);
         ++delta_descriptor_stats.replayed;
     } else {
         kept_rescaling = rescaling.Data();
+        kept_rectangles = rescaling.RectangleTextures();
         kept_scale_epoch = texture_cache.ScaleEpoch();
         kept_images_valid = true;
         ++delta_descriptor_stats.pushed;
@@ -1335,6 +1356,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
             };
             if ((verify_kept->ranges != kept_image_ranges ||
                  verify_kept->rescaling != kept_rescaling ||
+                 verify_kept->rectangles != kept_rectangles ||
                  !std::ranges::equal(verify_kept->entries, kept_image_entries, same_image)) &&
                 delta_descriptor_stats.mismatches++ < 16) {
                 LOG_ERROR(Render_Vulkan,
@@ -1353,7 +1375,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
         Profile::Scope scope{Profile::Zone::RenderTargets};
         texture_cache.UpdateRenderTargets(false);
         const std::span<const VideoCommon::ImageViewInOut> view_span{delta_views};
-        texture_cache.CheckFeedbackLoop(view_span);
+        texture_cache.CheckFeedbackLoop(view_span, bound_view_serial);
         if (scheduler.HasFragmentBarrier() &&
             (scheduler.RenderPassHasStores() || texture_cache.SamplesRenderTarget(view_span))) {
             scheduler.RequestOutsideRenderPassOperationContext();
@@ -1367,7 +1389,7 @@ bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
     }
     if (scheduler.CurrentTick() != geometry_tick) {
         const BufferArena::SideScope side;
-        buffer_cache.BindHostGeometryBuffers(is_indexed);
+        buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
         if (buffer_cache.any_buffer_uploaded) {
             buffer_cache.runtime.PostCopyBarrier();
             buffer_cache.any_buffer_uploaded = false;
@@ -1391,6 +1413,13 @@ void GraphicsPipeline::KeepImageDescriptors(size_t stage, size_t first_entry) {
 /// match the pipeline or no descriptor memory can be reserved.
 bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                      const RenderAreaPushConstant& render_area) {
+    if (guest_descriptor_queue.HasRejectedTexelBuffer()) {
+        return false;
+    }
+    if (const Framebuffer* const framebuffer = texture_cache.GetFramebuffer();
+        framebuffer && framebuffer->MissesAttachment()) {
+        return false;
+    }
     if (guest_descriptor_queue.UpdateCount() != num_descriptor_entries) {
         LOG_CRITICAL(Render_Vulkan, "Graphics descriptor count mismatch: expected {}, got {}",
                      num_descriptor_entries, guest_descriptor_queue.UpdateCount());
@@ -1559,6 +1588,9 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         });
     }
     scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
+    // The render target update above can finish a tick, so the views this draw binds are stamped
+    // for the tick it records in.
+    guest_descriptor_queue.RestampTexelViews(scheduler.CurrentTick());
     if (writes_storage) {
         scheduler.NoteRenderPassStores();
     }
@@ -1603,7 +1635,9 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     }
     scheduler.Record([this, descriptor_data, bind_pipeline, update_descriptors,
                       descriptor_buffer_offset, descriptor_buffer_chunk, bind_descriptor_buffer,
-                      rescaling_data = rescaling.Data(), is_rescaling, update_rescaling,
+                      rescaling_data = rescaling.Data(),
+                      rectangles_data = rescaling.RectangleTextures(),
+                      push_rectangles = num_textures != 0, is_rescaling, update_rescaling,
                       uses_render_area = render_area.uses_render_area,
                       render_area_data = render_area.words](vk::CommandBuffer cmdbuf) {
         if (bind_descriptor_buffer) {
@@ -1626,6 +1660,11 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                 : VK_SHADER_STAGE_ALL_GRAPHICS;
         cmdbuf.PushConstants(pipeline_layout, push_stages, RESCALING_LAYOUT_WORDS_OFFSET,
                              sizeof(rescaling_data), rescaling_data.data());
+        if (push_rectangles) {
+            cmdbuf.PushConstants(pipeline_layout, push_stages,
+                                 Shader::Backend::SPIRV::RECTANGLE_TEXTURES_OFFSET,
+                                 sizeof(rectangles_data), rectangles_data.data());
+        }
         if (update_rescaling || mesh_emulation) {
             const f32 config_down_factor{Settings::values.resolution_info.down_factor};
             const f32 scale_down_factor{is_rescaling ? config_down_factor : 1.0f};
@@ -1686,7 +1725,8 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass,
         };
         const auto make_compute = [&](VkShaderModule module, VkPipelineLayout layout,
                                       const Shader::Info* info) {
-            const bool uses_warp_ops{info && (info->uses_subgroup_vote ||
+            const bool uses_warp_ops{info && (info->orders_warp_shared_memory ||
+                                              info->uses_subgroup_vote ||
                                               info->uses_subgroup_invocation_id ||
                                               info->uses_subgroup_shuffles ||
                                               info->uses_subgroup_mask ||
@@ -1761,7 +1801,8 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass,
             vertex_attributes.push_back({
                 .location = static_cast<u32>(index),
                 .binding = attribute.buffer,
-                .format = MaxwellToVK::VertexFormat(device, attribute.Type(), attribute.Size()),
+                .format = MaxwellToVK::VertexFormat(device, attribute.Type(), attribute.Size(),
+                                                   attribute.bgra != 0),
                 .offset = attribute.offset,
             });
         }
@@ -1934,19 +1975,104 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass,
 
     const bool supports_alpha_output = fragment_has_color0_output;
     const bool alpha_to_one_supported = device.SupportsAlphaToOne();
-    const VkPipelineMultisampleStateCreateInfo multisample_ci{
+    const auto color_samples = MaxwellToVK::MsaaMode(key.state.msaa_mode);
+    const auto raster_mode = MaxwellToVK::RasterSampleMode(
+        device, key.state.msaa_mode, key.state.coverage_raster_mode, key.state.depth_enabled);
+    const auto raster_samples = MaxwellToVK::MsaaMode(raster_mode);
+    const bool mixed_samples = raster_samples > color_samples;
+    VkPipelineMultisampleStateCreateInfo multisample_ci{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
-        .rasterizationSamples = MaxwellToVK::MsaaMode(key.state.msaa_mode),
-        .sampleShadingEnable = Settings::values.sample_shading.GetValue() > 0 ? VK_TRUE : VK_FALSE,
+        .rasterizationSamples = raster_samples,
+        .sampleShadingEnable = !mixed_samples && Settings::values.sample_shading.GetValue() > 0,
         .minSampleShading = f32(Settings::values.sample_shading.GetValue()) / 100.0f,
-        .pSampleMask = nullptr,
+        .pSampleMask = mixed_samples || color_samples > VK_SAMPLE_COUNT_1_BIT
+                           ? key.state.sample_mask.data()
+                           : nullptr,
         .alphaToCoverageEnable =
             supports_alpha_output && key.state.alpha_to_coverage_enabled != 0 ? VK_TRUE : VK_FALSE,
         .alphaToOneEnable = supports_alpha_output && alpha_to_one_supported &&
                            key.state.alpha_to_one_enabled != 0 ? VK_TRUE : VK_FALSE,
     };
+    std::array<VkSampleLocationEXT, 16> locations{};
+    VkPipelineSampleLocationsStateCreateInfoEXT sample_locations_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SAMPLE_LOCATIONS_STATE_CREATE_INFO_EXT,
+        .sampleLocationsEnable = VK_TRUE,
+        .sampleLocationsInfo{
+            .sType = VK_STRUCTURE_TYPE_SAMPLE_LOCATIONS_INFO_EXT,
+            .sampleLocationsPerPixel = raster_samples,
+            .sampleLocationGridSize = {1, 1},
+            .pSampleLocations = locations.data(),
+        },
+    };
+    const auto& location_props = device.SampleLocationProperties();
+    if (raster_samples > VK_SAMPLE_COUNT_1_BIT &&
+        (location_props.sampleLocationSampleCounts & raster_samples) != 0 &&
+        key.state.sample_locations != std::array<u32, 4>{}) {
+        u32 count = raster_samples;
+        bool can_use_locations = true;
+        if (count == 4 && !std::ranges::all_of(key.state.sample_locations, [&](u32 word) {
+                return word == key.state.sample_locations[0];
+            })) {
+            can_use_locations = location_props.maxSampleLocationGridSize.width >= 2 &&
+                                location_props.maxSampleLocationGridSize.height >= 2;
+            sample_locations_ci.sampleLocationsInfo.sampleLocationGridSize = {2, 2};
+            count = 16;
+        }
+        if (can_use_locations) {
+            for (u32 i = 0; i < count; ++i) {
+                const u32 coordinates = key.state.sample_locations[i / 4] >> (8 * (i % 4));
+                locations[i] = {float(coordinates & 15) / 16.0f,
+                                float((coordinates >> 4) & 15) / 16.0f};
+            }
+            sample_locations_ci.sampleLocationsInfo.sampleLocationsCount = count;
+            sample_locations_ci.pNext = std::exchange(multisample_ci.pNext, &sample_locations_ci);
+        }
+    }
+    VkPipelineCoverageModulationStateCreateInfoNV modulation{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COVERAGE_MODULATION_STATE_CREATE_INFO_NV,
+        .coverageModulationMode =
+            static_cast<VkCoverageModulationModeNV>(key.state.coverage_modulation.Value()),
+    };
+    std::array<float, 16> modulation_table{};
+    if (mixed_samples && modulation.coverageModulationMode != VK_COVERAGE_MODULATION_MODE_NONE_NV) {
+        if (key.state.use_coverage_modulation_table) {
+            const u32 count = raster_samples / color_samples;
+            for (u32 i = 0; i < count; ++i) {
+                // Maxwell indexes its 16 entries by the covered fraction. Vulkan uses the
+                // number of covered samples directly.
+                const u32 entry = (i + 1) * 16 / count - 1;
+                const u32 word = key.state.coverage_modulation_table[entry / 4];
+                modulation_table[i] = float((word >> ((entry % 4) * 8)) & 0xff) / 128.0f;
+            }
+            modulation.coverageModulationTableEnable = VK_TRUE;
+            modulation.coverageModulationTableCount = count;
+            modulation.pCoverageModulationTable = modulation_table.data();
+        }
+        modulation.pNext = std::exchange(multisample_ci.pNext, &modulation);
+    }
+    VkPipelineCoverageToColorStateCreateInfoNV coverage_to_color{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COVERAGE_TO_COLOR_STATE_CREATE_INFO_NV,
+        .coverageToColorEnable = VK_TRUE,
+    };
+    if (device.IsNvFragmentCoverageToColorSupported() && key.state.coverage_color_location_plus_one) {
+        const u32 location = key.state.coverage_color_location_plus_one.Value() - 1;
+        const auto format = DecodeFormat(key.state.color_formats[location]);
+        switch (format) {
+        case PixelFormat::R8_UINT:
+        case PixelFormat::R8_SINT:
+        case PixelFormat::R16_UINT:
+        case PixelFormat::R16_SINT:
+        case PixelFormat::R32_UINT:
+        case PixelFormat::R32_SINT:
+            coverage_to_color.coverageToColorLocation = location;
+            coverage_to_color.pNext = std::exchange(multisample_ci.pNext, &coverage_to_color);
+            break;
+        default:
+            break;
+        }
+    }
     const VkPipelineDepthStencilStateCreateInfo depth_stencil_ci{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
         .pNext = nullptr,
@@ -1982,8 +2108,14 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass,
             write_mask |= mask[i] ? mask_table[i] : 0;
         }
         write_mask &= ColorOutputMask(index);
+        // Blending is never applied to an integer target: Vulkan ignores the state there, and Metal
+        // rejects the pipeline outright for it. Mask it off so every driver builds the same state.
+        const auto format{VideoCore::Surface::TryPixelFormatFromRenderTargetFormat(
+            static_cast<Tegra::RenderTargetFormat>(key.state.color_formats[index]))};
+        const bool blend_enabled{blend.enable != 0 &&
+                                 !(format && VideoCore::Surface::IsPixelFormatInteger(*format))};
         cb_attachments.push_back({
-            .blendEnable = blend.enable != 0,
+            .blendEnable = blend_enabled,
             .srcColorBlendFactor = MaxwellToVK::BlendFactor(blend.SourceRGBFactor()),
             .dstColorBlendFactor = MaxwellToVK::BlendFactor(blend.DestRGBFactor()),
             .colorBlendOp = MaxwellToVK::BlendEquation(blend.EquationRGB()),
@@ -2010,6 +2142,9 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass,
         VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
         VK_DYNAMIC_STATE_LINE_WIDTH,
     };
+    if (device.IsExtDepthClampControlSupported()) {
+        dynamic_states.push_back(VK_DYNAMIC_STATE_DEPTH_CLAMP_RANGE_EXT);
+    }
     if (key.state.extended_dynamic_state) {
         static constexpr std::array extended{
             VK_DYNAMIC_STATE_CULL_MODE_EXT,
@@ -2132,7 +2267,8 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass,
                 : StageFlag(info, MaxwellToVK::ShaderStage(Shader::StageFromIndex(stage)))};
         // Votes, ballots and shuffles span the guest's 32-thread warp. A driver free to pick a
         // narrower subgroup (Intel runs mesh shaders SIMD16) splits the warp and breaks them.
-        const bool uses_warp_ops = info.uses_subgroup_vote || info.uses_subgroup_invocation_id ||
+        const bool uses_warp_ops = info.orders_warp_shared_memory || info.uses_subgroup_vote ||
+                                   info.uses_subgroup_invocation_id ||
                                    info.uses_subgroup_shuffles || info.uses_subgroup_mask;
         const bool force_warp_size = !emulated_vertex && uses_warp_ops && device.IsExtSubgroupSizeControlSupported() &&
                                      device.IsGuestWarpSizeSupported(stage_flag);

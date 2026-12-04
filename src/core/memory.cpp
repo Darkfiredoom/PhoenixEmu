@@ -456,6 +456,7 @@ struct Memory::Impl {
 
         const u64 num_pages = ((vaddr + size - 1) >> PHOENIX_PAGEBITS) - (vaddr >> PHOENIX_PAGEBITS) + 1;
 
+        std::scoped_lock entry_lock{entry_writes_mutex};
         current_page_table->entries.CommitRegion(vaddr >> PHOENIX_PAGEBITS, (vaddr >> PHOENIX_PAGEBITS) + num_pages);
         for (u64 i = 0; i < num_pages; ++i, vaddr += PHOENIX_PAGESIZE) {
             auto& entry = current_page_table->entries.GetUnchecked(vaddr >> PHOENIX_PAGEBITS);
@@ -579,6 +580,7 @@ struct Memory::Impl {
         // is different). This assumes the specified GPU address region is contiguous as well.
 
         const u64 num_pages = ((vaddr + size - 1) >> PHOENIX_PAGEBITS) - (vaddr >> PHOENIX_PAGEBITS) + 1;
+        std::scoped_lock entry_lock{entry_writes_mutex};
         current_page_table->entries.CommitRegion(vaddr >> PHOENIX_PAGEBITS, (vaddr >> PHOENIX_PAGEBITS) + num_pages);
         for (u64 i = 0; i < num_pages; ++i, vaddr += PHOENIX_PAGESIZE) {
             auto& entry = current_page_table->entries.GetUnchecked(vaddr >> PHOENIX_PAGEBITS);
@@ -740,6 +742,7 @@ struct Memory::Impl {
         const auto end = base + size;
         ASSERT_MSG(end <= page_table.entries.size(), "out of range mapping at {:016X}", base + page_table.entries.size());
 
+        std::scoped_lock entry_lock{entry_writes_mutex};
         if (!target) {
             ASSERT_MSG(type != Common::PageType::Memory,
                        "Mapping memory page without a pointer @ {:016x}", base * PHOENIX_PAGESIZE);
@@ -1058,6 +1061,7 @@ struct Memory::Impl {
     std::set<u64> armed_read_traps;
     std::atomic<size_t> armed_read_trap_count{};
     std::mutex read_trap_mutex;
+    std::mutex entry_writes_mutex;
     std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES> rasterizer_write_areas{};
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
     std::span<Core::GPUDirtyMemoryManager> gpu_dirty_managers;

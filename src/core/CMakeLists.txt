@@ -136,6 +136,7 @@ add_library(core STATIC
     file_sys/nx2_shader_extract.h
     file_sys/patch_manager.cpp
     file_sys/patch_manager.h
+    file_sys/yoshi_patch.h
     file_sys/program_metadata.cpp
     file_sys/program_metadata.h
     file_sys/registered_cache.cpp

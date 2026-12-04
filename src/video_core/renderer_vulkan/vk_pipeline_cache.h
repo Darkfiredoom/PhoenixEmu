@@ -306,6 +306,8 @@ private:
     bool mesh_vertex_inputs_seeded{};
     /// graphics_key holds vertex input another key lent it instead of the registers'
     bool vertex_input_lent{};
+    std::mutex mesh_limit_warning_mutex;
+    std::array<std::unordered_set<u64>, 2> warned_mesh_limits;
 
     /// Destroys graphics pipelines unused for a while, once the GPU is done with them.
     void EvictUnusedPipelines();

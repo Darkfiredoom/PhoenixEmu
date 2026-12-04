@@ -67,6 +67,8 @@ SWITCHABLE(RendererBackend, true);
 SWITCHABLE(ScalingFilter, false);
 SWITCHABLE(FrameGenType, false);
 SWITCHABLE(AmdFrameGenVersion, false);
+SWITCHABLE(YoshiPatchResolution, false);
+SWITCHABLE(YoshiPatchAntiAliasing, false);
 SWITCHABLE(SpirvOptimizeMode, true);
 SWITCHABLE(TimeZone, true);
 SETTING(VSyncMode, true);
@@ -403,8 +405,21 @@ void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info)
     info.active = info.up_scale != 1 || info.down_shift != 0;
 }
 
+bool ResolutionScaleLockedTo1X(u64 program_id) {
+    switch (program_id) {
+    case 0x01003BC0000A0000ULL:
+    case 0x0100F8F0000A2000ULL:
+    case 0x01003C700009C000ULL:
+    case 0x0100C2500FC20000ULL:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void UpdateRescalingInfo(u64 program_id) {
-    auto setup = values.resolution_setup.GetValue();
+    auto setup =
+        ResolutionScaleLockedTo1X(program_id) ? ResolutionSetup::Res1X : values.resolution_setup.GetValue();
     // Ocarina of Time draws at most 2560x1440 docked, so its FSR Native AA preset with 4K output
     // gets 1.5x scaling: FSR then reads a 3840x2160 scene and writes 3840x2160.
     if (program_id == 0x0400486024DEC000ULL && setup == ResolutionSetup::Res1X &&

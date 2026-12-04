@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -15,6 +16,7 @@
 #include "video_core/texture_cache/texture_cache_base.h"
 
 #include "shader_recompiler/shader_info.h"
+#include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/renderer_vulkan/vk_dlss_network_probe.h"
 #include "video_core/renderer_vulkan/vk_fsr3_upscaler.h"
@@ -24,6 +26,7 @@
 #endif
 #include "video_core/renderer_vulkan/vk_render_pass_cache.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+#include "video_core/texture_cache/depth_image_reuse.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -154,6 +157,11 @@ public:
 
     void TickFrame();
 
+    bool DepthImageReuseEnabled() const;
+    bool PrepareDepthImageRetirement(bool under_pressure);
+    void RetireDepthImage(Image& image);
+    vk::Image AcquireDepthImage(const VideoCommon::ImageInfo& info);
+
     void FlushDeferredClear();
 
     u64 GetDeviceLocalMemory() const;
@@ -230,6 +238,7 @@ public:
     void CopyImage(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
 
     void CopyImageMSAA(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
+    bool PreserveDepthClear(Image& dst, const Image& src);
 
     bool ShouldReinterpret(Image& dst, Image& src);
 
@@ -255,6 +264,14 @@ public:
     void AccelerateImageUpload(Image&, const StagingBufferRef&,
                                std::span<const VideoCommon::SwizzleParameters>,
                                u32 z_start, u32 z_count);
+
+    Tegra::Texture::MsaaMode DepthSampleMode(const Tegra::Engines::Maxwell3D::Regs& regs) const;
+
+    bool CopyPackedDepthStencil(VkImage image, PixelFormat format, VkFormat host_format,
+                                std::span<const VkBuffer> src_buffers,
+                                std::span<const size_t> offsets,
+                                std::span<const VideoCommon::BufferImageCopy> copies,
+                                bool upload, bool initialized);
 
     /// Decodes only `layers` of an ASTC array; the staging buffer holds those layers in order.
     void AccelerateImageUploadLayers(Image&, const StagingBufferRef&,
@@ -343,6 +360,7 @@ public:
                          bool sharpen, f32 sharpness);
     std::unique_ptr<Fsr4Upscaler> fsr4_upscaler;
     bool fsr4_unsupported{};
+    std::optional<DepthStencilPackPass> depth_stencil_pack_pass;
 
     /// Draws an upscaler's RGBA16F output into the DLSS output and returns it to GENERAL.
     void DrawUpscaledOutput(Framebuffer* dst_framebuffer, VkImageView view, VkImage image,
@@ -436,6 +454,8 @@ public:
         vk::Buffer bridge;
     };
     std::deque<PendingByteAddressedShadow> pending_byte_addressed_shadows;
+    std::optional<VideoCommon::DepthImageReusePool<vk::Image>> depth_image_pool;
+    u64 depth_image_pool_frames{};
 };
 
 class Framebuffer {
@@ -502,8 +522,19 @@ public:
         return image_ranges;
     }
 
+    /// The attachment this framebuffer packs for a guest color slot, or nullopt when the slot has
+    /// no attachment: an unbound target, or one whose view creation failed.
+    [[nodiscard]] std::optional<u32> ColorAttachment(size_t index) const noexcept {
+        if (index >= rt_map.size() || rt_map[index] >= num_images) {
+            return std::nullopt;
+        }
+        return static_cast<u32>(rt_map[index]);
+    }
+
     [[nodiscard]] bool HasAspectColorBit(size_t index) const noexcept {
-        return (image_ranges.at(rt_map[index]).aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
+        const std::optional<u32> attachment = ColorAttachment(index);
+        return attachment.has_value() &&
+               (image_ranges[*attachment].aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) != 0;
     }
 
     [[nodiscard]] bool HasAspectDepthBit() const noexcept {
@@ -516,6 +547,12 @@ public:
 
     [[nodiscard]] bool IsRescaled() const noexcept {
         return is_rescaled;
+    }
+
+    /// A bound target whose view creation failed was left out, so the render pass no longer
+    /// matches what pipelines were built for.
+    [[nodiscard]] bool MissesAttachment() const noexcept {
+        return misses_attachment;
     }
 
     [[nodiscard]] bool DiscardsMsaaColor() const noexcept {
@@ -532,6 +569,7 @@ public:
 
 private:
     static constexpr size_t NUM_MEMOIZED_RENDER_PASS_VARIANTS = 8;
+    static constexpr size_t NO_ATTACHMENT = std::numeric_limits<size_t>::max();
 
     vk::Framebuffer framebuffer;
     VkRenderPass renderpass{};
@@ -546,6 +584,7 @@ private:
     bool has_depth{};
     bool has_stencil{};
     bool is_rescaled{};
+    bool misses_attachment{};
     std::array<VkImage, 9> resolve_shadow_images{};
     u32 num_resolve_shadows = 0;
     TextureCacheRuntime* runtime_ptr{nullptr};
@@ -571,6 +610,8 @@ public:
 
     Image(Image&&) = default;
     Image& operator=(Image&&) = default;
+
+    void RecycleDepthImage(VideoCommon::DepthImageReusePool<vk::Image>& pool);
 
     u32 HostMipLevels() const noexcept;
 
@@ -606,6 +647,10 @@ public:
 
     [[nodiscard]] VkImageUsageFlags UsageFlags() const noexcept {
         return (this->*current_image).UsageFlags();
+    }
+
+    [[nodiscard]] VkFormat HostFormat() const noexcept {
+        return host_format;
     }
 
     /// Where the image's memory lies, for the collector (TextureCache::RunGarbageCollector).
@@ -662,11 +707,23 @@ public:
 
     bool ScaleDown(bool ignore = false);
 
+    void RecordDepthClear(VkExtent2D extent, VkClearDepthStencilValue value) {
+        last_depth_clear = {modification_tick, extent, value};
+    }
+
     u64 allocation_tick;
 
     friend class BlockLinearUnswizzle3DPass;
+    friend class TextureCacheRuntime;
 
 private:
+    struct DepthClear {
+        u64 tick{};
+        VkExtent2D extent{};
+        VkClearDepthStencilValue value{};
+    };
+    DepthClear last_depth_clear;
+
     bool BlitScaleHelper(bool scale_up);
 
     bool NeedsScaleHelper() const;
@@ -782,6 +839,7 @@ private:
     std::vector<vk::ImageView> storage_image_views;
     std::vector<vk::ImageView> storage_layer_views; ///< By host level * layers + layer
     VkImageAspectFlags aspect_mask = 0;
+    VkFormat host_format = VK_FORMAT_UNDEFINED;
     bool initialized = false;
 
     std::optional<Framebuffer> scale_framebuffer;

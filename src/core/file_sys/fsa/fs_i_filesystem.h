@@ -24,7 +24,9 @@ enum class QueryId : u32 {
 
 class IFileSystem {
 public:
-    explicit IFileSystem(VirtualDir backend_) : backend{std::move(backend_)} {}
+    explicit IFileSystem(VirtualDir backend_, bool is_save_data = false)
+        : writeback_failed{is_save_data ? backend_->WatchWritebackErrors() : nullptr},
+          backend{std::move(backend_)} {}
     virtual ~IFileSystem() {}
 
     Result CreateFile(const Path& path, s64 size, CreateOption option) {
@@ -163,7 +165,8 @@ private:
     }
 
     Result DoCommit() {
-        R_THROW(ResultNotImplemented);
+        R_UNLESS(!writeback_failed || !writeback_failed->load(), ResultUnknown);
+        R_SUCCEED();
     }
 
     Result DoGetFreeSpaceSize(s64* out, const Path& path) {
@@ -200,6 +203,7 @@ private:
         R_THROW(ResultNotImplemented);
     }
 
+    const std::shared_ptr<const std::atomic_bool> writeback_failed;
     Service::FileSystem::VfsDirectoryServiceWrapper backend;
 };
 

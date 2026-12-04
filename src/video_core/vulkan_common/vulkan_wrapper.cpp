@@ -20,6 +20,7 @@
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vma.h"
 #include "video_core/vulkan_common/vulkan_host_allocator.h"
+#include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_pipeline_binary_cache.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -162,11 +163,15 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
     X(vkCmdSetDepthBiasEnableEXT);
     X(vkCmdSetLogicOpEnableEXT);
     X(vkCmdSetDepthClampEnableEXT);
+    X(vkCmdSetDepthClampRangeEXT);
     X(vkCmdSetFrontFaceEXT);
     X(vkCmdSetLogicOpEXT);
     X(vkCmdSetPatchControlPointsEXT);
     X(vkCmdSetLineWidth);
     X(vkCmdSetPrimitiveTopologyEXT);
+#ifdef VK_EXT_primitive_restart_index
+    X(vkCmdSetPrimitiveRestartIndexEXT);
+#endif
     X(vkCmdSetStencilOpEXT);
     X(vkCmdSetStencilTestEnableEXT);
     X(vkCmdSetVertexInputEXT);
@@ -543,6 +548,9 @@ void Image::Release() const noexcept {
         if (recycle_key != 0 && allocation != nullptr &&
             ImageRecycler::Put(recycle_key, allocator, handle, allocation)) {
             return;
+        }
+        if (allocation != VK_NULL_HANDLE) {
+            NoteImageFreed(allocator, allocation);
         }
         vmaDestroyImage(allocator, handle, allocation);
     }

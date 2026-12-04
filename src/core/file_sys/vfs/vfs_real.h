@@ -22,6 +22,10 @@ namespace FileSys {
 
 struct FileReference : public Common::IntrusiveListBaseNode<FileReference> {
     std::shared_ptr<Common::FS::IOFile> file{};
+    /// Path captured on the first write so eviction/close can report writeback errors.
+    std::string write_path;
+    bool pending_close_error{};
+    bool wrote{};
 };
 
 class RealVfsFile;
@@ -51,6 +55,11 @@ public:
 private:
     using ReferenceListType = Common::IntrusiveListBaseTraits<FileReference>::ListType;
     std::map<std::string, std::weak_ptr<VfsFile>, std::less<>> cache;
+    struct WritebackObserver {
+        std::string path;
+        std::weak_ptr<std::atomic_bool> failed;
+    };
+    std::vector<WritebackObserver> writeback_observers;
     ReferenceListType open_references;
     ReferenceListType closed_references;
     std::mutex list_lock;
@@ -63,6 +72,7 @@ private:
     std::unique_lock<std::mutex> RefreshReference(const std::string& path, OpenMode perms,
                                                   FileReference& reference);
     void DropReference(std::unique_ptr<FileReference>&& reference, const std::string& path);
+    void CloseFileLocked(FileReference& reference);
 
 private:
     friend class RealVfsDirectory;
@@ -94,6 +104,7 @@ public:
     bool IsReadable() const override;
     std::size_t Read(u8* data, std::size_t length, std::size_t offset) const override;
     std::size_t Write(const u8* data, std::size_t length, std::size_t offset) override;
+    bool Flush() override;
     bool Rename(std::string_view name) override;
 
 private:
@@ -114,6 +125,8 @@ public:
     RealVfsDirectory(RealVfsFilesystem& base, const std::string& path,
                      OpenMode perms = OpenMode::Read);
     ~RealVfsDirectory() override;
+
+    std::shared_ptr<const std::atomic_bool> WatchWritebackErrors() override;
 
     VirtualFile GetFileRelative(std::string_view relative_path) const override;
     VirtualDir GetDirectoryRelative(std::string_view relative_path) const override;

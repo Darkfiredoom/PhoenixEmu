@@ -49,6 +49,7 @@ public:
     bool IsRomFSUpdatable() const override;
     ResultStatus ReadProgramId(u64& out_program_id) override;
     ResultStatus ReadProgramIds(std::vector<u64>& out_program_ids) override;
+    ResultStatus ReadProgramRomFS(u64 program_id, FileSys::VirtualFile& out_file) override;
     ResultStatus ReadIcon(std::vector<u8>& buffer) override;
     ResultStatus ReadTitle(std::string& title) override;
     ResultStatus ReadControlData(FileSys::NACP& control) override;
@@ -69,6 +70,9 @@ public:
     }
 
 private:
+    /// Counterpart Switch 1/2 application base title ID for bundled Switch 2 Edition DLC.
+    [[nodiscard]] u64 AlternateAddonApplicationId() const;
+
     std::unique_ptr<FileSys::NupContainer> nup;
     std::unique_ptr<FileSys::NupContainer> base_nup;
     std::optional<std::size_t> base_nup_index;

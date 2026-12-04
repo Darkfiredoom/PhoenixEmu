@@ -203,7 +203,8 @@ QString LooseExeFSName(const std::string& physical_name) {
     const auto is_storage_level = [](const QString& name) {
         if (name.compare(QStringLiteral("base"), Qt::CaseInsensitive) == 0 ||
             name.compare(QStringLiteral("update"), Qt::CaseInsensitive) == 0 ||
-            name.compare(QStringLiteral("updates"), Qt::CaseInsensitive) == 0) {
+            name.compare(QStringLiteral("updates"), Qt::CaseInsensitive) == 0 ||
+            name.compare(QStringLiteral("program"), Qt::CaseInsensitive) == 0) {
             return true;
         }
         return !name.isEmpty() &&
@@ -720,7 +721,8 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
 void GameListWorker::run() {
     const auto started = std::chrono::steady_clock::now();
     watch_list.clear();
-    provider->ClearAllEntries();
+    FileSys::ManualContentProvider previous;
+    provider->SwapEntries(previous);
 
     const auto DirEntryReady = [&](GameListDir* game_list_dir) {
         auto pending = std::make_shared<std::unique_ptr<GameListDir>>(game_list_dir);
@@ -773,6 +775,10 @@ void GameListWorker::run() {
         } else {
             AddTitlesToGameList(game_list_dir, parent_type);
         }
+    }
+
+    if (stop_requested) {
+        provider->SwapEntries(previous);
     }
 
     watch_list.removeDuplicates();

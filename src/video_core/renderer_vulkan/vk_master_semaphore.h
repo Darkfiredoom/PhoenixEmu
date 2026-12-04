@@ -77,6 +77,9 @@ private:
 
     vk::Fence GetFreeFence();
 
+    /// Logs a timeline wait that has run for WAIT_STALL_LOG_AFTER.
+    void LogStall(u64 tick, u64 known_at_start, std::chrono::milliseconds elapsed) const;
+
 private:
     const Device& device;             ///< Device.
     vk::Semaphore semaphore;          ///< Timeline semaphore.

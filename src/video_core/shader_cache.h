@@ -11,6 +11,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include "video_core/page_filter.h"
 #include "common/container/unordered_map.h"
@@ -45,6 +46,7 @@ struct ShaderInfo {
     /// attribute as in FixedPipelineState::attribute_types. None for task and mesh programs, all
     /// set for any other program.
     u64 vertex_attribute_mask{~u64{0}};
+    bool writes_fragment_depth{};
 };
 
 /// ShaderInfo::vertex_attribute_mask of the program in `env` (a runtime or a disk environment).
@@ -60,7 +62,7 @@ class ShaderCache : public VideoCommon::ChannelSetupCaches<VideoCommon::ChannelI
     struct Entry {
         VAddr addr_start;
         VAddr addr_end;
-        ShaderInfo* data;
+        std::shared_ptr<const ShaderInfo> data;
 
         bool is_memory_marked = true;
 
@@ -70,6 +72,8 @@ class ShaderCache : public VideoCommon::ChannelSetupCaches<VideoCommon::ChannelI
     };
 
 public:
+    ~ShaderCache() override;
+
     /// Device pages this cache ever registered objects on (InnerInvalidation skips the rest).
     VideoCommon::PageFilter page_filter;
 
@@ -113,13 +117,13 @@ protected:
 
     /// @brief Returns information about the current compute shader
     /// @return Pointer to a valid shader, nullptr on error
-    const ShaderInfo* ComputeShader();
+    std::shared_ptr<const ShaderInfo> ComputeShader();
 
     /// @brief Collect the current graphics environments
     void GetGraphicsEnvironments(GraphicsEnvironments& result,
                                  const std::array<u64, NUM_PROGRAMS>& unique_hashes);
 
-    std::array<const ShaderInfo*, NUM_PROGRAMS> shader_infos{};
+    std::array<std::shared_ptr<const ShaderInfo>, NUM_PROGRAMS> shader_infos{};
     /// vertex_attribute_mask of shader_infos, copied so the lookup of every draw doesn't read a
     /// ShaderInfo that an invalidation may have removed since.
     std::array<u64, NUM_PROGRAMS> vertex_attribute_masks{};
@@ -132,13 +136,13 @@ private:
     /// @note Doesn't check for ranges, the given address has to be the start of the shader
     /// @param addr Start address of the shader, this doesn't cache for region
     /// @return Pointer to a valid shader, nullptr when nothing is found
-    ShaderInfo* TryGet(VAddr addr) const;
+    std::shared_ptr<const ShaderInfo> TryGet(VAddr addr) const;
 
     /// @brief Register in the cache a given entry
     /// @param data Shader to store in the cache
     /// @param addr Start address of the shader that will be registered
     /// @param size Size in bytes of the shader
-    void Register(std::unique_ptr<ShaderInfo> data, VAddr addr, size_t size);
+    void Register(const std::shared_ptr<const ShaderInfo>& data, VAddr addr, size_t size);
 
     /// @brief Invalidate pages in a given region
     /// @pre invalidation_mutex is locked
@@ -164,19 +168,12 @@ private:
     /// @param entry Entry to unmark from memory
     void UnmarkMemory(Entry* entry);
 
-    /// @brief Creates a new entry in the lookup cache and returns its pointer
-    /// @pre lookup_mutex is locked
-    Entry* NewEntry(VAddr addr, VAddr addr_end, ShaderInfo* data);
-
     /// @brief Create a new shader entry and register it
-    const ShaderInfo* MakeShaderInfo(GenericEnvironment& env, VAddr cpu_addr);
+    std::shared_ptr<const ShaderInfo> MakeShaderInfo(GenericEnvironment& env, VAddr cpu_addr);
 
-    /// Rethrows the error a native program at this address was rejected with, if any.
-    void RethrowIfRejected(VAddr addr);
-    /// Whether a native program at this address was rejected.
-    bool IsRejected(VAddr addr);
-    /// Remembers the exception being handled as this address's rejection.
-    void RememberRejection(VAddr addr);
+    std::exception_ptr LookupRejection(VAddr addr, GPUVAddr gpu_addr, u64 map_serial);
+    void RememberRejection(VAddr addr, GPUVAddr gpu_addr, u64 map_serial);
+    void ClearRejections();
     /// Hash of the state task and mesh programs are translated with.
     u64 MeshStateHash() const;
 
@@ -187,16 +184,36 @@ private:
 
     ::Common::unordered_map<u64, std::unique_ptr<Entry>> lookup_cache;
     ::Common::unordered_map<u64, std::vector<Entry*>> invalidation_cache;
-    std::vector<std::unique_ptr<ShaderInfo>> storage;
     std::vector<Entry*> marked_for_removal;
+
+    struct Rejection {
+        std::exception_ptr error;
+        VAddr first_page;
+        std::optional<VAddr> second_page;
+        GPUVAddr gpu_addr;
+        size_t address_space;
+        u64 map_serial;
+    };
+    struct RejectionPage {
+        size_t refs;
+        bool cpu_watched;
+    };
+    void UnwatchRejection(const Rejection& rejection);
 
     /// Native programs the lowering rejected, by address, so each draw or dispatch rethrows the
     /// first error instead of lowering again; dropped when guest memory there is written.
     std::mutex rejected_mutex;
-    ::Common::unordered_map<u64, std::exception_ptr> rejected_native;
-    /// Bounds of every address ever rejected (never shrinks): a quick test for invalidations.
+    ::Common::unordered_map<u64, Rejection> rejected_native;
+    ::Common::unordered_map<VAddr, RejectionPage> rejected_page_refs;
+    /// Bounds of the device pages watched so far, with an exclusive upper bound.
     std::atomic<VAddr> rejected_lowest{~VAddr{}};
     std::atomic<VAddr> rejected_highest{};
+    /// Removals of a shader or its rejection invalidate the last stage lookup.
+    std::atomic<u64> removal_serial{};
+    u64 seen_removal_serial{};
+    u64 seen_map_serial{};
+    std::atomic<u64> invalidation_serial{1};
+    u64 graphics_stage_serial{};
 };
 
 } // namespace VideoCommon

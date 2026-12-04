@@ -27,6 +27,8 @@ enum class Errno : u32 {
     MSGSIZE = 90,
     OPNOTSUPP = 95,
     AFNOSUPPORT = 97,
+    ADDRNOTAVAIL = 99,
+    NETUNREACH = 101,
     CONNABORTED = 103,
     CONNRESET = 104,
     NOTCONN = 107,
@@ -202,6 +204,8 @@ enum class OptName : u32 {
     SNDTIMEO = 0x1005,
     RCVTIMEO = 0x1006,
     ERROR_ = 0x1007,   // avoid name collision with Windows macro
+    TYPE_ = 0x1008,
+    PROTOCOL_ = 0x1016,
     NOSIGPIPE = 0x800, // at least according to libnx
     ACCEPTFILTER = 0x1000,
     BINTIME = 0x2000,

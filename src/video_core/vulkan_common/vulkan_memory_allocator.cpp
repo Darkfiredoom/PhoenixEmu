@@ -43,6 +43,40 @@
 namespace Vulkan {
 namespace {
 
+/// Images alive right now that the allocator admitted over the dense limit, so the share of free
+/// memory they may take is one allowance for all of them rather than one each.
+std::atomic<u64> admitted_image_bytes{};
+
+/// Marked on an admitted image's allocation, so freeing it returns its bytes to the share. Images
+/// are destroyed by their own wrapper, not by a MemoryCommit.
+void* const admitted_image_marker = &admitted_image_bytes;
+
+} // Anonymous namespace
+
+void* AdmittedImageMarker() noexcept {
+    return admitted_image_marker;
+}
+
+void NoteAdmittedImage(VmaAllocator allocator, VmaAllocation allocation) noexcept {
+    VmaAllocationInfo info{};
+    vmaGetAllocationInfo(allocator, allocation, &info);
+    admitted_image_bytes.fetch_add(info.size, std::memory_order_relaxed);
+}
+
+void NoteImageFreed(VmaAllocator allocator, VmaAllocation allocation) noexcept {
+    // Nothing admitted: no query on the way of every image the cache destroys.
+    if (admitted_image_bytes.load(std::memory_order_relaxed) == 0) {
+        return;
+    }
+    VmaAllocationInfo info{};
+    vmaGetAllocationInfo(allocator, allocation, &info);
+    if (info.pUserData == admitted_image_marker) {
+        admitted_image_bytes.fetch_sub(info.size, std::memory_order_relaxed);
+    }
+}
+
+namespace {
+
 // Helpers translating MemoryUsage to flags/usage
 
     [[maybe_unused]] VkMemoryPropertyFlags MemoryUsagePropertyFlags(MemoryUsage usage) {
@@ -240,6 +274,29 @@ vk::Image MemoryAllocator::TryCreateImage(const VkImageCreateInfo &ci, bool dedi
     return image;
 }
 
+namespace {
+
+/// What the allocator needs to place an image over the dense limit: the largest allocation the
+/// device accepts, how much of the heap is free, and whether the two memories are the same one.
+LargeImageAdmission MakeLargeImageAdmission(const Device& device, u64 texels, u64 bytes) {
+    LargeImageAdmission admission{};
+    admission.texels = texels;
+    admission.bytes = bytes;
+    admission.max_allocation_size = device.GetMaxMemoryAllocationSize();
+    admission.unified_memory = device.IsIntegrated();
+    admission.sparse_residency = device.IsSparseResidencyImage2DSupported();
+    const u64 budget = device.GetDeviceMemoryBudget();
+    if (budget != 0) {
+        const u64 usage = device.GetDeviceMemoryUsage();
+        admission.free_bytes = budget > usage ? budget - usage : 0;
+    } else {
+        admission.free_bytes = device.GetDeviceLocalHeapSize();
+    }
+    return admission;
+}
+
+} // Anonymous namespace
+
 VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedicated, bool may_fail,
                                         vk::Image &image) const {
     const VmaAllocationCreateInfo alloc_ci = {
@@ -282,7 +339,31 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
             dld.vkDestroyImage(*device.GetLogical(), probe, nullptr);
         }
     }
-    const bool huge = IsTooLargeToBack(texels, bytes);
+    // Only an image over the limit needs the device's limits and the heap's spare memory, and
+    // reading the budget costs two driver queries per allocation.
+    LargeImageAdmission admission{};
+    if (IsTooLargeToBack(texels, bytes)) {
+        admission = MakeLargeImageAdmission(device, texels, bytes);
+        admission.admitted_bytes = admitted_image_bytes.load(std::memory_order_relaxed);
+    } else {
+        admission.texels = texels;
+        admission.bytes = bytes;
+    }
+    const LargeImagePlan plan = AdmitLargeImage(admission);
+    if (plan == LargeImagePlan::Admit) {
+        static std::atomic<u32> admitted{};
+        if (admitted.fetch_add(1, std::memory_order_relaxed) < 32) {
+            LOG_WARNING(Render_Vulkan,
+                        "Image {}x{}x{} ({} levels, {} layers, format {}): {} MiB is over the dense "
+                        "limit, admitted from the heap's spare memory on a unified-memory device "
+                        "({} of {} MiB admitted)",
+                        ci.extent.width, ci.extent.height, ci.extent.depth, ci.mipLevels,
+                        ci.arrayLayers, static_cast<u32>(ci.format), bytes >> 20,
+                        (admission.admitted_bytes + bytes) >> 20,
+                        (admission.free_bytes / LargeImageFreeShare) >> 20);
+        }
+    }
+    const bool huge = plan == LargeImagePlan::Reject;
     if (huge && may_fail) {
         static std::atomic<u32> rejected{};
         if (rejected.fetch_add(1, std::memory_order_relaxed) < 32) {
@@ -294,8 +375,12 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
         }
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
+    VmaAllocationCreateInfo image_ci = alloc_ci;
+    if (plan == LargeImagePlan::Admit) {
+        image_ci.pUserData = AdmittedImageMarker();
+    }
     VkResult result = huge ? VK_ERROR_OUT_OF_DEVICE_MEMORY
-                           : vmaCreateImage(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info);
+                           : vmaCreateImage(allocator, &ci, &image_ci, &handle, &allocation, &alloc_info);
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge) {
         // The recycler keeps up to 512 MiB of released images for later ones of the same kind.
         // Out of memory, that is the first place to take it from (an RX 5700 XT at 4K with
@@ -307,7 +392,7 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
                             "Out of device memory: {} MiB of recycled images released",
                             freed >> 20);
             }
-            result = vmaCreateImage(allocator, &ci, &alloc_ci, &handle, &allocation, &alloc_info);
+            result = vmaCreateImage(allocator, &ci, &image_ci, &handle, &allocation, &alloc_info);
         }
     }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge) {
@@ -322,14 +407,14 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
                         ci.arrayLayers, static_cast<u32>(ci.format));
         }
         pressure_events.fetch_add(1, std::memory_order_relaxed);
-        VmaAllocationCreateInfo relaxed = alloc_ci;
+        VmaAllocationCreateInfo relaxed = image_ci;
         relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         result = vmaCreateImage(allocator, &ci, &relaxed, &handle, &allocation, &alloc_info);
     }
     if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && !huge) {
         // Still out of device memory: a real image in host memory (slow, but valid) beats one
         // with nothing bound, which AMD's drivers do not survive being sampled.
-        VmaAllocationCreateInfo host = alloc_ci;
+        VmaAllocationCreateInfo host = image_ci;
         host.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
         host.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
         host.preferredFlags = 0;
@@ -373,6 +458,10 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
         return result;
     }
 
+    if (plan == LargeImagePlan::Admit) {
+        NoteAdmittedImage(allocator, allocation);
+    }
+
     // Log GPU memory allocation for images
     if (GPU::Logging::IsActive() &&
         Settings::values.gpu_log_memory_tracking.GetValue()) {
@@ -385,8 +474,10 @@ VkResult MemoryAllocator::AllocateImage(const VkImageCreateInfo &ci, bool dedica
 
     image = vk::Image(handle, ci.usage, *device.GetLogical(), allocator, allocation,
                       device.GetDispatchLoader());
-    // Images placed in host memory under memory pressure are freed rather than kept.
-    if (recycle_key != 0 && alloc_info.memoryType < properties.memoryTypeCount &&
+    // Images placed in host memory under memory pressure (or admitted over the dense limit) are
+    // freed rather than kept in the recycler so their bytes return promptly.
+    if (plan != LargeImagePlan::Admit && recycle_key != 0 &&
+        alloc_info.memoryType < properties.memoryTypeCount &&
         (properties.memoryTypes[alloc_info.memoryType].propertyFlags &
          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
         image.SetRecycleKey(recycle_key);

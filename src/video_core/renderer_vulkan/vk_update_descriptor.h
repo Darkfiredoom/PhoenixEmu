@@ -11,6 +11,7 @@
 #include <span>
 #include <variant>
 #include <vector>
+#include "video_core/buffer_cache/texel_view_cache.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan {
@@ -107,16 +108,42 @@ public:
         *(payload_cursor++) = texel_buffer;
     }
 
+    /// Adds a texel buffer view with its stamp, so the draw refreshes it where its binding is
+    /// recorded: a tick can complete between the bind and the record, and the stamp taken at the
+    /// bind would then read as finished while the draw still reads the view. The stamp is held, so
+    /// a sweep that drops its cache entry in between leaves nothing dangling.
+    void AddTexelBuffer(VkBufferView texel_buffer,
+                        std::shared_ptr<VideoCommon::TexelViewStamp> stamp) {
+        *(payload_cursor++) = texel_buffer;
+        texel_stamps.Add(std::move(stamp));
+    }
+
+    /// Tells ConfigureDraw/Configure that a real texel buffer could not build its host view.
+    void RejectTexelBuffer() noexcept {
+        rejected_texel_buffer = true;
+    }
+
+    [[nodiscard]] bool HasRejectedTexelBuffer() const noexcept {
+        return rejected_texel_buffer;
+    }
+
+    /// Stamps the texel buffer views this batch binds with the tick it records in, and forgets them.
+    void RestampTexelViews(u64 stamp) {
+        texel_stamps.Restamp(stamp);
+    }
+
     /// Entries an earlier draw added (delta draws).
     void AddEntries(std::span<const DescriptorUpdateEntry> entries) {
         std::memcpy(payload_cursor, entries.data(), entries.size_bytes());
         payload_cursor += entries.size();
     }
 
-    void AddTexelBuffer(VkBufferView texel_buffer, VkDeviceAddress base_address,
-                        VkDeviceSize offset, VkDeviceSize size, VkFormat format) {
+    void AddTexelBuffer(VkBufferView texel_buffer,
+                        std::shared_ptr<VideoCommon::TexelViewStamp> stamp,
+                        VkDeviceAddress base_address, VkDeviceSize offset, VkDeviceSize size,
+                        VkFormat format) {
         if (!use_descriptor_buffer) {
-            AddTexelBuffer(texel_buffer);
+            AddTexelBuffer(texel_buffer, std::move(stamp));
             return;
         }
         *(payload_cursor++) = DescriptorAddress{
@@ -136,9 +163,11 @@ private:
     DescriptorUpdateEntry* payload_cursor = nullptr;
     DescriptorUpdateEntry* payload_start = nullptr;
     const DescriptorUpdateEntry* upload_start = nullptr;
+    VideoCommon::TexelViewStamps texel_stamps;
     std::unique_ptr<DescriptorUpdateEntry[]> payload;
     bool growth_disabled{};
     bool fallback_reported{};
+    bool rejected_texel_buffer{};
 };
 
 // TODO: should these be separate classes instead?

@@ -20,6 +20,7 @@
 
 #include "common/dkb_cpu_trace.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/core.h"
@@ -31,6 +32,7 @@
 #include "video_core/nx2.h"
 #include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_profile.h"
+#include "video_core/textures/workers.h"
 
 namespace VideoCommon {
 
@@ -659,28 +661,21 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
             if (method - cb_data < 16 && (head & HasSegment) == 0) {
                 // Single constant buffer words in a row (macros write them one by one) go up in
                 // one write. They are executable: each entry would only consume the sink first.
-                std::array<u32, 64> methods;
-                std::array<u32, 64> arguments;
-                methods[0] = method;
-                arguments[0] = argument;
                 u32 count = 1;
-                while (count < methods.size() && count < words) {
+                while (count < Maxwell3D::MaxConstBufferBatch && count < words) {
                     const u64 next = entry[count];
                     const u32 next_method = static_cast<u32>((next >> 8) & 0xffff);
                     if (static_cast<Kind>(next & 0xf) != Kind::Method || (next & HasSegment) != 0 ||
                         next_method - cb_data >= 16) {
                         break;
                     }
-                    methods[count] = next_method;
-                    arguments[count] = static_cast<u32>(next >> 32);
                     ++count;
                 }
                 maxwell3d->ConsumeSink(*system);
                 if (count == 1) {
                     maxwell3d->CallMethod(*system, method, argument, true);
                 } else {
-                    maxwell3d->CallConstBufferWords(*system, methods.data(), arguments.data(),
-                                                    count);
+                    maxwell3d->ReplayConstBufferWords(*system, std::span{entry, count});
                 }
                 return count;
             }
@@ -754,13 +749,95 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
     back_running.store(true, std::memory_order_release);
     Common::SetCurrentThreadPriority(Common::ThreadPriority::Critical);
     Common::SetCurrentThreadToPerformanceCores();
-    if (Settings::values.pin_gpu_threads.GetValue()) {
-        Common::PinCurrentThread(Common::PinnedRole::GpuBack);
+    // Whether a back thread exists is known only here (a Switch 2 GPU on Vulkan, the split not
+    // turned off), so the four-core plan reserves the back's core here and gives it back when
+    // the back stops: a title without a back never has a core sitting idle.
+    const bool pinned = Settings::values.pin_gpu_threads.GetValue();
+    if (pinned) {
+        // The transcode pool lives for the process and is created on first use, often from here:
+        // created after the pin, its threads would start on the back's reserved core. Created
+        // now, they start with the back's old mask.
+        // The plan is built on its first use, which can throw: then the back is left as it is,
+        // neither reserved nor pinned (ReserveGpuBackCore would build it again, and could pin the
+        // back before the pool above was created).
+        bool plan_read = true;
+        bool reserves = false;
+        try {
+            reserves = Common::ReservesGpuBackCore();
+        } catch (...) {
+            plan_read = false;
+            try {
+                LOG_WARNING(HW_GPU,
+                            "GPU back thread not pinned: the pinning plan could not be read");
+            } catch (...) {
+            }
+        }
+        if (plan_read) {
+            if (reserves) {
+                Tegra::Texture::GetThreadWorkers();
+            }
+            // Pinned only if nothing has to be reserved or the reservation was made: pinned to a
+            // core nobody was moved off, the threads it creates would stay there for good.
+            if (Common::ReserveGpuBackCore()) {
+                Common::PinCurrentThread(Common::PinnedRole::GpuBack);
+            }
+        }
     }
+    SCOPE_EXIT {
+        if (pinned) {
+            Common::ReleaseGpuBackCore();
+        }
+    };
     system->RegisterHostThread();
 #ifdef _WIN32
     g_back_thread_id.store(GetCurrentThreadId(), std::memory_order_relaxed);
 #endif
+    using Tegra::Engines::Maxwell3D;
+    const char* const stats_env = std::getenv("EDEN_NX2_REPLAY_STATS");
+    const bool collect_stats = stats_env != nullptr && stats_env[0] == '1';
+    struct ReplayStats {
+        u64 entries{};
+        u64 words{};
+        u64 cb_runs{};
+        u64 cb_words{};
+        std::array<u64, Maxwell3D::Regs::NUM_REGS> methods{};
+
+        void Record(u64 head, size_t size, bool maxwell) {
+            const auto kind = static_cast<Kind>(head & 0xf);
+            ++entries;
+            words += size;
+            if (maxwell && kind == Kind::Method) {
+                const u32 method = static_cast<u32>((head >> 8) & 0xffff);
+                constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
+                if (method - cb_data < 16 && (head & HasSegment) == 0) {
+                    ++cb_runs;
+                    cb_words += size;
+                }
+                if (method < methods.size()) {
+                    ++methods[method];
+                }
+            }
+        }
+
+        void Report() {
+            std::string top;
+            for (size_t i = 0; i < 10; ++i) {
+                const auto it = std::ranges::max_element(methods);
+                if (*it == 0) {
+                    break;
+                }
+                top += fmt::format(" {:#x}={}", it - methods.begin(), *it);
+                *it = 0;
+            }
+            LOG_INFO(HW_GPU,
+                     "nx2 replay: {} entries, {} ring words, {} constant-buffer runs/{} words; "
+                     "most replayed Maxwell methods:{}",
+                     entries, words, cb_runs, cb_words, top);
+            *this = {};
+        }
+    } stats;
+    auto next_report = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+    u32 report_batches = 0;
     u64 read_position = 0;
     while (!stop_token.stop_requested()) {
         Nx2Profile::Report("GPU back thread", true);
@@ -814,9 +891,15 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         u64 last_store = read_position;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
+            const u64 head = collect_stats ? ring[index] : 0;
+            const bool maxwell = collect_stats && static_cast<Kind>(head & 0xf) == Kind::Method &&
+                                 back_engine != nullptr && back_engine->fast_maxwell3d;
             back_entry_start = read_position;
             const size_t size =
                 Execute(&ring[index], std::min<u64>(available - read_position, RingWords - index));
+            if (collect_stats) [[unlikely]] {
+                stats.Record(head, size, maxwell);
+            }
             read_position += size != 0 ? size : RingWords - index;
             if (hook_requested.load(std::memory_order_relaxed) &&
                 idle_hook != nullptr) [[unlikely]] {
@@ -839,6 +922,13 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
         }
         consumed.store(read_position, std::memory_order_seq_cst);
         NotifyFront();
+        if (collect_stats && (++report_batches & 0xff) == 0) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next_report) {
+                stats.Report();
+                next_report = now + std::chrono::seconds{10};
+            }
+        }
     }
     back_running.store(false, std::memory_order_seq_cst);
     front_wake.fetch_add(1, std::memory_order_seq_cst);

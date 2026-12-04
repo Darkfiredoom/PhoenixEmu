@@ -7,10 +7,12 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 #include <variant>
 
@@ -24,8 +26,16 @@ namespace Core {
 class System;
 }
 
+namespace Kernel {
+class KEvent;
+}
+
 namespace Service {
 class ServerManager;
+}
+
+namespace Service::KernelHelpers {
+class ServiceContext;
 }
 
 namespace Network {
@@ -66,6 +76,18 @@ private:
 
     /// Counter behind a descriptor created by EventFd.
     struct EventFdState;
+
+    /// The eventfd a NoSfEventFd entry adds to when its client signals the entry's event.
+    struct NoSfEventFdLink;
+    /// One of the six entries a Switch 2 client creates three at a time (CreateNoSfEventFdPair)
+    /// for NoSfEventFd. The client gets the event's writable and readable sides; to trigger, it
+    /// signals the event and waits on it. The signal adds 1 to the linked eventfd first.
+    struct NoSfEventFdEntry {
+        Kernel::KEvent* event{};
+        std::shared_ptr<NoSfEventFdLink> link;
+    };
+    static constexpr s32 NO_SF_EVENT_FD_COUNT = 6;
+    static constexpr s32 NO_SF_EVENT_FD_PAIR_COUNT = 3;
 
     /// A descriptor is open while it has a socket that no duplicate closed, or an eventfd.
     struct FileDescriptor {
@@ -181,6 +203,10 @@ private:
     void Close(HLERequestContext& ctx);
     void DuplicateSocket(HLERequestContext& ctx);
     void EventFd(HLERequestContext& ctx);
+    void NoSfEventFd(HLERequestContext& ctx);
+    void CreateNoSfEventFdPair(HLERequestContext& ctx);
+    void SendMMsgNoMem(HLERequestContext& ctx);
+    void RecvMMsgNoMem(HLERequestContext& ctx);
 
     template <typename Work>
     void ExecuteWork(HLERequestContext& ctx, Work work);
@@ -277,6 +303,12 @@ private:
     static inline std::mutex file_descriptors_mutex;
 
     std::shared_ptr<SelectNotifier> select_notifier;
+
+    /// NoSfEventFd entries by client process id and entry index, under no_sf_mutex.
+    std::map<std::pair<u64, s32>, NoSfEventFdEntry> no_sf_entries;
+    /// Owns the entries' events; created by the first CreateNoSfEventFdPair.
+    std::unique_ptr<KernelHelpers::ServiceContext> no_sf_context;
+    std::mutex no_sf_mutex;
 
     /// Callback to parse and handle a received wifi packet. Returns whether a socket took it.
     static bool OnProxyPacketReceived(const Network::ProxyPacket& packet);

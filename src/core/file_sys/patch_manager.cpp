@@ -32,6 +32,7 @@
 #include "core/file_sys/vfs/vfs_layered.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/hle/service/filesystem/filesystem.h"
+#include "core/hle/service/glue/glue_manager.h"
 #include "core/hle/service/ns/language.h"
 #include "core/hle/service/set/settings_server.h"
 #include "core/loader/loader.h"
@@ -1962,10 +1963,31 @@ PatchManager::Metadata PatchManager::ParseControlRomFS(const VirtualFile& romfs)
 [[nodiscard]] PatchManager::Metadata PatchManager::GetMetadataFromBaseOrUpdate(Core::System& system, u64 application_id) noexcept {
     const FileSys::PatchManager pm{application_id, system.GetFileSystemController(), system.GetContentProvider()};
     auto metadata = pm.GetControlMetadata();
-    if (metadata.first != nullptr)
+    if (metadata.first != nullptr) {
         return metadata;
+    }
     const FileSys::PatchManager pm_update{FileSys::GetUpdateTitleID(application_id), system.GetFileSystemController(), system.GetContentProvider()};
-    return pm_update.GetControlMetadata();
+    metadata = pm_update.GetControlMetadata();
+    if (metadata.first != nullptr) {
+        return metadata;
+    }
+    try {
+        for (const u64 candidate_id : {application_id, FileSys::GetBaseTitleID(application_id)}) {
+            if (candidate_id == 0) {
+                continue;
+            }
+            std::vector<u8> raw_control;
+            if (system.GetARPManager().GetControlProperty(&raw_control, candidate_id).IsSuccess() &&
+                raw_control.size() >= sizeof(RawNACP) &&
+                std::any_of(raw_control.begin(), raw_control.end(), [](u8 b) { return b != 0; })) {
+                return {std::make_unique<NACP>(
+                            std::make_shared<VectorVfsFile>(std::move(raw_control), "control.nacp")),
+                        nullptr};
+            }
+        }
+    } catch (...) {
+    }
+    return metadata;
 }
 
 } // namespace FileSys

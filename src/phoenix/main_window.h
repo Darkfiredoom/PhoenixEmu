@@ -158,10 +158,20 @@ namespace VkDeviceInfo {
 class Record;
 }
 
-class VolumeButton : public QPushButton {
+class StatusBarPillButton : public QPushButton {
     Q_OBJECT
 public:
-    explicit VolumeButton(QWidget* parent = nullptr) : QPushButton(parent), scroll_multiplier(1) {
+    using QPushButton::QPushButton;
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+};
+
+class VolumeButton : public StatusBarPillButton {
+    Q_OBJECT
+public:
+    explicit VolumeButton(QWidget* parent = nullptr)
+        : StatusBarPillButton(parent), scroll_multiplier(1) {
         connect(&scroll_timer, &QTimer::timeout, this, &VolumeButton::ResetMultiplier);
     }
 
@@ -498,6 +508,7 @@ private slots:
     void SetGridView();
     void SetTreeView();
     void SetCarouselView();
+    void SetSwitch2View();
 
     void CheckIconSize();
     void ToggleShowGameName();

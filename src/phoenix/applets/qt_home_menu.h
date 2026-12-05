@@ -66,6 +66,13 @@ public:
     explicit QtHomeMenuDialog(Core::System& system, GameListModel* model, QWidget* parent = nullptr);
     ~QtHomeMenuDialog() override;
 
+    /// Embedded mode: the HOME Menu is the main window's game view (Switch 2 HOME View) instead
+    /// of a popup. Launching keeps it shown, and Exit asks to return to the Home view.
+    void SetEmbedded(bool embedded);
+    [[nodiscard]] bool IsEmbedded() const {
+        return embedded;
+    }
+
 signals:
     void LaunchGameRequested(const QString& file_path, u64 program_id);
     void ToggleFavoriteRequested(u64 program_id);
@@ -73,6 +80,8 @@ signals:
                              const std::string& game_path);
     void ConfigureGameRequested(const std::string& file_path);
     void ConfigureEmulatorRequested();
+    /// Embedded mode only: Exit / Back at the root of the HOME Menu.
+    void ExitRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -95,6 +104,7 @@ private:
         QPixmap avatar;
     };
 
+    void CloseMenu();
     void ReloadEntries();
     QString SelectedPath() const;
     void RebuildFilteredEntries(const QString& previous_path);
@@ -143,6 +153,7 @@ private:
 
     FilterCategory category = FilterCategory::All;
     bool dark_theme = true;
+    bool embedded = false;
 
     int selected_idx = 0;
     int selected_sheet_action = 0;

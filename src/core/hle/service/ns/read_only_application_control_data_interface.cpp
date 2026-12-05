@@ -157,8 +157,7 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData(
     LOG_INFO(Service_NS, "called with control_source={}, application_id={:016X}",
              application_control_source, application_id);
 
-    const FileSys::PatchManager pm{application_id, system.GetFileSystemController(), system.GetContentProvider()};
-    const auto control = pm.GetControlMetadata();
+    const auto control = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, application_id);
     const auto size = out_buffer.size();
 
     const auto icon_size = control.second ? control.second->GetSize() : 0;
@@ -175,6 +174,9 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData(
     } else {
         LOG_WARNING(Service_NS, "missing NACP data for application_id={:016X}, defaulting to zero", application_id);
         std::memset(out_buffer.data(), 0, sizeof(FileSys::RawNACP));
+        const u32 all_languages = 0x3FFFFu;
+        std::memcpy(out_buffer.data() + offsetof(FileSys::RawNACP, supported_languages),
+                    &all_languages, sizeof(all_languages));
     }
 
     if (control.second != nullptr) {
@@ -239,9 +241,7 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData2(
     LOG_INFO(Service_NS, "called with control_source={}, flags=({:02X},{:02X}), application_id={:016X}",
              application_control_source, flag1, flag2, application_id);
 
-    const FileSys::PatchManager pm{application_id, system.GetFileSystemController(),
-                                   system.GetContentProvider()};
-    const auto control = pm.GetControlMetadata();
+    const auto control = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, application_id);
     const auto size = out_buffer.size();
 
     const auto nacp_size = sizeof(FileSys::RawNACP);
@@ -261,6 +261,9 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData2(
     } else {
         LOG_WARNING(Service_NS, "missing NACP data for application_id={:016X}", application_id);
         std::memset(out_buffer.data(), 0, nacp_size);
+        const u32 all_languages = 0x3FFFFu;
+        std::memcpy(out_buffer.data() + offsetof(FileSys::RawNACP, supported_languages),
+                    &all_languages, sizeof(all_languages));
     }
 
     const auto icon_area_size = size - nacp_size;
@@ -364,9 +367,7 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationTitle(HLERequestCo
         const auto t_mem_address = t_mem->GetSourceAddress();
         for (size_t i = 0; i < app_count; ++i) {
             const u64 app_id = application_ids[i];
-            const FileSys::PatchManager pm{app_id, system.GetFileSystemController(),
-                                           system.GetContentProvider()};
-            const auto control = pm.GetControlMetadata();
+            const auto control = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, app_id);
             FileSys::LanguageEntry entry{};
             if (control.first != nullptr) {
                 entry = control.first->GetLanguageEntry();
@@ -386,9 +387,7 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutB
     LOG_INFO(Service_NS, "called with control_source={}, flags=({:02X},{:02X}), application_id={:016X}",
              application_control_source, flag1, flag2, application_id);
 
-    const FileSys::PatchManager pm{application_id, system.GetFileSystemController(),
-                                   system.GetContentProvider()};
-    const auto control = pm.GetControlMetadata();
+    const auto control = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, application_id);
     const auto size = out_buffer.size();
 
     const auto nacp_size = sizeof(FileSys::RawNACP);
@@ -410,6 +409,9 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutB
         LOG_WARNING(Service_NS, "missing NACP data for application_id={:016X}, defaulting to zero",
                     application_id);
         std::memset(out_buffer.data(), 0, nacp_size);
+        const u32 all_languages = 0x3FFFFu;
+        std::memcpy(out_buffer.data() + offsetof(FileSys::RawNACP, supported_languages),
+                    &all_languages, sizeof(all_languages));
     }
 
     const auto icon_area_size = size - nacp_size;

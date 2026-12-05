@@ -206,7 +206,8 @@ std::optional<Recipe> FindRecipe(u64 title_id, const std::filesystem::path& titl
         if (!header || header->title_id != title_id) {
             continue;
         }
-        if (header->cache_version != cache_version) {
+        const bool compatible_v54 = (header->cache_version == 54 && cache_version == 55);
+        if (header->cache_version != cache_version && !compatible_v54) {
             LOG_WARNING(Render_Vulkan,
                         "Precompile recipe {} is for pipeline cache version {}, this build uses "
                         "{}: it needs a recipe made for this build",

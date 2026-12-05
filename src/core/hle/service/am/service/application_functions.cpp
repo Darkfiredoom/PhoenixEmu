@@ -193,7 +193,7 @@ Result IApplicationFunctions::GetDesiredLanguage(Out<u64> out_language_code) {
         supported_languages = res.first->GetSupportedLanguages();
     } else {
         LOG_WARNING(Service_AM,
-                    "No control data for program_id={:016X}; reporting the fallback language",
+                    "No control data for program_id={:016X}; using user-configured language",
                     m_applet->program_id);
     }
 
@@ -204,16 +204,11 @@ Result IApplicationFunctions::GetDesiredLanguage(Out<u64> out_language_code) {
     std::shared_ptr<NS::IApplicationManagerInterface> app_man;
     R_TRY(ns_am2->GetApplicationManagerInterface(&app_man));
 
-    if (res.first == nullptr) {
-        R_TRY(app_man->ConvertApplicationLanguageToLanguageCode(
-            out_language_code, NS::ApplicationLanguage::AmericanEnglish));
-        LOG_DEBUG(Service_AM, "got desired_language={:016X}", *out_language_code);
-        R_SUCCEED();
-    }
-
-    // Get desired application language
+    // Get desired application language (supported_languages == 0 permits any configured language).
     NS::ApplicationLanguage desired_language{};
-    R_TRY(app_man->GetApplicationDesiredLanguage(&desired_language, supported_languages));
+    if (R_FAILED(app_man->GetApplicationDesiredLanguage(&desired_language, supported_languages))) {
+        desired_language = NS::ApplicationLanguage::AmericanEnglish;
+    }
 
     // Convert to settings language code.
     R_TRY(app_man->ConvertApplicationLanguageToLanguageCode(out_language_code, desired_language));

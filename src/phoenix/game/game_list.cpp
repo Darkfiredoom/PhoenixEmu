@@ -60,6 +60,7 @@
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
 #include "phoenix/game/carousel.h"
+#include "phoenix/applets/qt_home_menu.h"
 #include "phoenix/game/game_grid.h"
 #include "phoenix/game/game_list.h"
 #include "phoenix/game/game_tree.h"
@@ -188,6 +189,9 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
             [this](Qt::Key key) {
                 if (system.IsPoweredOn()) {
                     return;
+                }
+                if (game_list_mode == Settings::GameListMode::Switch2View) {
+                    return; // the HOME view reads the controller itself
                 }
                 if (!this->isActiveWindow()) {
                     return;
@@ -719,6 +723,25 @@ void GameList::SetupViews() {
     });
     connect(carousel_view, &GameCarousel::ControllersRequested, this,
             &GameList::ControllersRequested);
+
+    // Switch 2 HOME View: the custom HOME Menu applet embedded as the game view.
+    switch2_view = new QtHomeMenuDialog(system, item_model, this);
+    switch2_view->SetEmbedded(true);
+    switch2_view->setVisible(false);
+    connect(switch2_view, &QtHomeMenuDialog::LaunchGameRequested, this,
+            [this](const QString& file_path, u64 program_id) {
+                emit GameChosen(file_path, program_id);
+            });
+    connect(switch2_view, &QtHomeMenuDialog::ToggleFavoriteRequested, this,
+            [this](u64 program_id) { ToggleFavorite(program_id); });
+    connect(switch2_view, &QtHomeMenuDialog::OpenFolderRequested, this,
+            &GameList::OpenFolderRequested);
+    connect(switch2_view, &QtHomeMenuDialog::ConfigureGameRequested, this,
+            &GameList::OpenPerGameGeneralRequested);
+    connect(switch2_view, &QtHomeMenuDialog::ConfigureEmulatorRequested, this,
+            &GameList::SettingsRequested);
+    connect(switch2_view, &QtHomeMenuDialog::ExitRequested, this,
+            &GameList::HomeViewRequested);
 }
 
 void GameList::SetControllerCount(int count) {
@@ -790,7 +813,7 @@ void GameList::SetFilterFocus() {
 }
 
 void GameList::SetFilterVisible(bool visibility) {
-    search_field->setVisible(visibility);
+    search_field->setVisible(visibility && game_list_mode != Settings::GameListMode::Switch2View);
 }
 
 bool GameList::IsEmpty() const {
@@ -809,6 +832,7 @@ void GameList::OnPopulate() {
         grid_view->UpdateIconSize();
         break;
     case Settings::GameListMode::CarouselView:
+    case Settings::GameListMode::Switch2View:
         carousel_view->UpdateIconSize();
         break;
     }
@@ -844,6 +868,11 @@ void GameList::ResetViewMode() {
 
     if (m_currentView)
         layout->removeWidget(m_currentView);
+    if (switch2_view != nullptr) {
+        layout->removeWidget(switch2_view);
+        switch2_view->setVisible(false);
+    }
+    const bool switch2_mode = mode == Settings::GameListMode::Switch2View;
 
     bool newTreeMode = false;
 
@@ -859,6 +888,9 @@ void GameList::ResetViewMode() {
 
         break;
     case Settings::GameListMode::CarouselView:
+    case Settings::GameListMode::Switch2View:
+        // The HOME view draws itself; the carousel stays behind it (hidden) as the selection
+        // and flat model holder.
         m_currentView = carousel_view;
         newTreeMode = false;
 
@@ -875,11 +907,19 @@ void GameList::ResetViewMode() {
     grid_view->setEnabled(false);
     carousel_view->setEnabled(false);
 
-    m_currentView->setVisible(true);
+    m_currentView->setVisible(!switch2_mode);
     // MainWindow switches the view right after starting the first populate; keep it disabled
     // until that finishes, as OnPopulate does for every other populate.
     m_currentView->setEnabled(!m_populating);
-    layout->insertWidget(0, m_currentView);
+    if (switch2_mode) {
+        layout->insertWidget(0, switch2_view);
+        search_field->setVisible(false);
+        switch2_view->setVisible(true);
+        switch2_view->setFocus();
+    } else {
+        layout->insertWidget(0, m_currentView);
+        search_field->setVisible(UISettings::values.show_filter_bar.GetValue());
+    }
     emit SelectedGameChanged(m_currentView->selectionModel() != nullptr
                                  ? m_currentView->selectionModel()->currentIndex()
                                  : QModelIndex{});
@@ -1007,7 +1047,7 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     const int children_total = GameCount();
 
     search_field->setFilterResult(children_total, children_total);
-    if (children_total > 0) {
+    if (children_total > 0 && game_list_mode != Settings::GameListMode::Switch2View) {
         search_field->setFocus();
     }
 
@@ -1038,6 +1078,7 @@ void GameList::UpdateIconSizes() {
         grid_view->UpdateIconSize();
         break;
     case Settings::GameListMode::CarouselView:
+    case Settings::GameListMode::Switch2View:
         carousel_view->UpdateIconSize();
         break;
     case Settings::GameListMode::TreeView:

@@ -48,6 +48,7 @@ enum class AmLaunchType;
 enum class StartGameType;
 
 class GameCarousel;
+class QtHomeMenuDialog;
 
 class QAbstractItemView;
 namespace Core {
@@ -166,6 +167,8 @@ signals:
     void CustomizeRequested();
     /// The home Library's list button: show the games as a list.
     void ListViewRequested();
+    /// The embedded Switch 2 HOME view's Exit: back to the Home view.
+    void HomeViewRequested();
     /// The home Library's settings button.
     void SettingsRequested();
     void ControllersRequested();
@@ -236,6 +239,7 @@ private:
     GameTree* tree_view = nullptr;
     GameGrid* grid_view = nullptr;
     GameCarousel* carousel_view = nullptr;
+    QtHomeMenuDialog* switch2_view = nullptr;
     GameListModel* item_model = nullptr;
     Settings::GameListMode game_list_mode;
 

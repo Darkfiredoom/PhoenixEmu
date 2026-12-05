@@ -350,6 +350,8 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
 
     SetupSettings();
 
+    m_system_settings.language_code =
+        GetLanguageCodeFromIndex(static_cast<std::size_t>(::Settings::values.language_index.GetValue()));
     m_system_settings.region_code =
         static_cast<SystemRegionCode>(::Settings::values.region_index.GetValue());
 

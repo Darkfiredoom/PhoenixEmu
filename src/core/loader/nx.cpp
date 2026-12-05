@@ -571,9 +571,11 @@ struct AppLoader_NX::Impl {
         // No native NACP: describe the title from the Catalog, as the NUP loader does.
         nacp = std::make_unique<FileSys::NACP>();
         auto& raw = nacp->raw;
+        raw.supported_languages = static_cast<FileSys::SupportedLanguage>(0x3FFFF);
         CopyText(raw.language_entries.language_entries[0].application_name, Archive().title(app));
-        CopyText(raw.language_entries.language_entries[0].developer_name,
-                 Archive().publisher(app));
+        for (auto& entry : raw.language_entries.language_entries) {
+            CopyText(entry.developer_name, Archive().publisher(app));
+        }
         CopyText(raw.version_string, DisplayVersion(si));
         raw.save_data_owner_id = Archive().applications()[app].id;
         nacp->language_entries.assign(raw.language_entries.language_entries.begin(),

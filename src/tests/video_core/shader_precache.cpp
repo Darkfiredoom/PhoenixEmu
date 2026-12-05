@@ -10,7 +10,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "common/zstd_compression.h"
 #include "shader_recompiler/exception.h"
+#include "video_core/nx2_precompile.h"
+#include "video_core/nx2_recipe.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/shader_environment.h"
 #include "video_core/shader_warm/shader_archives.h"
@@ -218,4 +221,61 @@ TEST_CASE("ShaderPrecache: programs that cannot be lowered are refused", "[video
     const std::array<u8, 16> no_exit{};
     REQUIRE(ShaderWarm::LowerProgram(no_exit, lowered).has_value());
     REQUIRE(lowered.code.empty());
+}
+
+TEST_CASE("ShaderPrecache: v54 recipe upgrades cleanly to pipeline cache v55", "[video_core]") {
+    std::vector<u8> body;
+    auto put = [&](const auto& v) {
+        const auto* p = reinterpret_cast<const u8*>(&v);
+        body.insert(body.end(), p, p + sizeof(v));
+    };
+    put(u32{1});                        // Format
+    put(u64{0x0400486024DEC000ULL});    // OoT title ID
+    put(u32{0});                        // game_version
+    put(u32{54});                       // v54 cache_version
+    put(u32{0});                        // program_count
+    put(u32{0});                        // fact_count
+    put(u32{1});                        // state_count
+
+    constexpr size_t state_v54 = 1008;
+    constexpr size_t split = 72;
+    std::vector<u8> old_state(state_v54, u8{0x5A});
+    old_state[0] = 0x11;
+    old_state[split - 1] = 0x22;
+    old_state[split] = 0x33;
+    old_state[state_v54 - 1] = 0x44;
+    body.insert(body.end(), old_state.begin(), old_state.end());
+    put(u32{0}); // record_count
+
+    const auto compressed = Common::Compression::CompressDataZSTD(body.data(), body.size(), 3);
+    std::vector<u8> recipe;
+    constexpr std::string_view magic{"NX2RCP01"};
+    recipe.insert(recipe.end(), magic.begin(), magic.end());
+    const u32 uncompressed_size = static_cast<u32>(body.size());
+    const auto* sp = reinterpret_cast<const u8*>(&uncompressed_size);
+    recipe.insert(recipe.end(), sp, sp + sizeof(u32));
+    recipe.insert(recipe.end(), 4, u8{0});
+    recipe.insert(recipe.end(), compressed.begin(), compressed.end());
+
+    const auto header = VideoCommon::Nx2Recipe::ReadHeader(recipe);
+    REQUIRE(header.has_value());
+    REQUIRE(header->cache_version == 54);
+
+    // Put the v54 recipe in a temp folder and verify FindRecipe accepts it for cache_version 55.
+    TempDir dir;
+    WriteBytes(dir.path / "oot.nx2recipe",
+               std::string_view{reinterpret_cast<const char*>(recipe.data()), recipe.size()});
+    const auto found =
+        VideoCommon::Nx2Precompile::FindRecipe(0x0400486024DEC000ULL, dir.path, 55);
+    REQUIRE(found.has_value());
+    REQUIRE(found->header.cache_version == 54);
+
+    FileSys::Nx2ShaderExtract::Result extracted{};
+    VideoCommon::Nx2Recipe::Report report{};
+    const auto precompiled = VideoCommon::Nx2Recipe::Assemble(recipe, extracted, 55, report, 1);
+    REQUIRE(precompiled.size() >= 24);
+    REQUIRE(std::memcmp(precompiled.data(), "NX2PREP1", 8) == 0);
+    u32 out_version = 0;
+    std::memcpy(&out_version, precompiled.data() + 8, sizeof(u32));
+    REQUIRE(out_version == 55);
 }

@@ -408,8 +408,10 @@ vk::ShaderModule EmitShaderModule(const Device& device, const Shader::Profile& p
                                  Shader::IR::Program& program, Shader::Backend::Bindings& binding,
                                  u64 shader_hash, size_t stage_index,
                                  std::span<const u32> reference = {}) {
+    const Shader::Profile stage_profile =
+        StageProfileForSubgroupSize(device, profile, program, &runtime_info);
     const auto code =
-        EmitPipelineShader(profile, runtime_info, program, binding, shader_hash, reference);
+        EmitPipelineShader(stage_profile, runtime_info, program, binding, shader_hash, reference);
     device.SaveShader(code);
     vk::ShaderModule module{BuildShader(device, code)};
 
@@ -1201,20 +1203,6 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     }
 
     namespace ShaderWarm = VideoCommon::ShaderWarm;
-    if (!Settings::values.preload_shaders_on_boot.GetValue() && !PreloadAllPipelines() &&
-        std::getenv("PHOENIXEMU_MAKE_RECIPE") == nullptr) {
-        static_cast<void>(ShaderWarm::TakeWarmBeforeStart());
-        static_cast<void>(ShaderWarm::TakeSkipWarm());
-        pipeline_cache_filename.clear();
-        used_pipelines_filename.clear();
-        LOG_INFO(Render_Vulkan,
-                 "Fast boot: skipping saved shader preload; compiled pipeline binaries and driver "
-                 "pipeline cache remain active");
-        VideoCommon::StutterTrace::BootMarker("shader_load_end",
-                                              "graphics_records=0 compute_records=0");
-        return;
-    }
-
     pipeline_cache_filename =
         VideoCommon::VersionedPipelineCachePath(base_dir, "vulkan", CACHE_VERSION);
     used_pipelines_filename =
@@ -1242,16 +1230,27 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
     }
     used_pipelines = LoadUsedPipelines(used_pipelines_filename, MaxUsedPipelineAge(device));
     used_pipelines_saved = std::chrono::steady_clock::now();
-    size_t skipped_pipelines = 0;
-    size_t foreign_driver_pipelines = 0;
-    size_t deferred_pipelines = 0;
-    size_t queued_graphics = 0;
-    using GraphicsRecords = std::vector<std::vector<FileEnvironment>>;
 
     // With the shader precache this boot, the cached graphics pipelines skipped below are built
     // on the loading screen too, unless an earlier precache built them for this driver.
     const bool precache = ShaderWarm::PrecacheBeforeStart(
         Settings::values.precache_shaders.GetValue(), ShaderWarm::TakeWarmBeforeStart());
+    if (!Settings::values.preload_shaders_on_boot.GetValue() && !precache &&
+        !PreloadAllPipelines() && std::getenv("PHOENIXEMU_MAKE_RECIPE") == nullptr) {
+        static_cast<void>(ShaderWarm::TakeSkipWarm());
+        LOG_INFO(Render_Vulkan,
+                 "Fast boot: skipping saved shader preload; disk cache recording, compiled "
+                 "pipeline binaries, and driver pipeline cache remain active");
+        VideoCommon::StutterTrace::BootMarker("shader_load_end",
+                                              "graphics_records=0 compute_records=0");
+        return;
+    }
+
+    size_t skipped_pipelines = 0;
+    size_t foreign_driver_pipelines = 0;
+    size_t deferred_pipelines = 0;
+    size_t queued_graphics = 0;
+    using GraphicsRecords = std::vector<std::vector<FileEnvironment>>;
     std::unordered_set<u64> precached_pipelines;
     if (precache) {
         precached_pipelines = ShaderWarm::ReadPrecachedPipelines(
@@ -3687,7 +3686,10 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         if (emit_pools) {
             deferred_runtime_infos[stage_index] = runtime_info;
             if (VideoCommon::Nx2Perf::Verify()) {
-                reference_spirv[stage_index] = EmitSPIRV(profile, runtime_info, program, binding);
+                const Shader::Profile stage_profile =
+                    StageProfileForSubgroupSize(device, profile, program, &runtime_info);
+                reference_spirv[stage_index] =
+                    EmitSPIRV(stage_profile, runtime_info, program, binding);
             }
         } else {
             const auto begin = std::chrono::steady_clock::now();
@@ -4024,7 +4026,9 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
         Shader::Optimization::SharedMemoryBoundsPass(program, max_shared_memory);
         program.shared_memory_size = max_shared_memory;
     }
-    std::vector<u32> code{EmitSPIRV(profile, program)};
+    const Shader::Profile compute_profile =
+        StageProfileForSubgroupSize(device, profile, program, nullptr);
+    std::vector<u32> code{EmitSPIRV(compute_profile, program)};
     device.SaveShader(code);
     vk::ShaderModule spv_module{BuildShader(device, code)};
 

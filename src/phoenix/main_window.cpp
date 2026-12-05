@@ -73,6 +73,8 @@
 #include "phoenix/nup_dialogs.h"
 #include "phoenix/recommended_settings_dialog.h"
 #include "phoenix/shader_warm_dialog.h"
+#include "video_core/nx2_precompile.h"
+#include "video_core/pipeline_cache_files.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #ifdef LICHII_NX_TOOLS
 #include "core/file_sys/registered_cache.h"
@@ -139,6 +141,8 @@
 #include <QScreen>
 #include <QShortcut>
 #include <QStatusBar>
+#include <QStyleOptionButton>
+#include <QStylePainter>
 #include <QtConcurrentRun>
 
 #ifdef __APPLE__
@@ -1509,7 +1513,7 @@ void MainWindow::InitializeWidgets() {
 
     statusBar()->insertPermanentWidget(0, volume_button);
 
-    frame_gen_status_button = new QPushButton();
+    frame_gen_status_button = new StatusBarPillButton();
     frame_gen_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     frame_gen_status_button->setFocusPolicy(Qt::NoFocus);
     frame_gen_status_button->setCheckable(true);
@@ -1535,7 +1539,7 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, frame_gen_status_button);
 
     // AMD FSR (the game-specific upscaler): whether it runs, which version and at what sizes.
-    upscale_status_button = new QPushButton();
+    upscale_status_button = new StatusBarPillButton();
     upscale_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     upscale_status_button->setFocusPolicy(Qt::NoFocus);
     upscale_status_button->setCheckable(true);
@@ -1570,7 +1574,7 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, upscale_status_button);
 
 #ifdef HAS_RESHADE
-    post_shader_status_button = new QPushButton();
+    post_shader_status_button = new StatusBarPillButton();
     post_shader_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     post_shader_status_button->setFocusPolicy(Qt::NoFocus);
     post_shader_status_button->setCheckable(true);
@@ -1605,7 +1609,7 @@ void MainWindow::InitializeWidgets() {
 #endif
 
     // setup AA button
-    aa_status_button = new QPushButton();
+    aa_status_button = new StatusBarPillButton();
     aa_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     aa_status_button->setFocusPolicy(Qt::NoFocus);
     connect(aa_status_button, &QPushButton::clicked, [&] {
@@ -1636,7 +1640,7 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, aa_status_button);
 
     // Setup Filter button
-    filter_status_button = new QPushButton();
+    filter_status_button = new StatusBarPillButton();
     filter_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     filter_status_button->setFocusPolicy(Qt::NoFocus);
     connect(filter_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleAdaptingFilter);
@@ -1659,7 +1663,7 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, filter_status_button);
 
     // Setup Dock button
-    dock_status_button = new QPushButton();
+    dock_status_button = new StatusBarPillButton();
     dock_status_button->setObjectName(QStringLiteral("DockingStatusBarButton"));
     dock_status_button->setFocusPolicy(Qt::NoFocus);
     connect(dock_status_button, &QPushButton::clicked, this, &MainWindow::OnToggleDockedMode);
@@ -1683,7 +1687,7 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, dock_status_button);
 
     // Setup GPU Accuracy button
-    gpu_accuracy_button = new QPushButton();
+    gpu_accuracy_button = new StatusBarPillButton();
     gpu_accuracy_button->setObjectName(QStringLiteral("GPUStatusBarButton"));
     gpu_accuracy_button->setCheckable(true);
     gpu_accuracy_button->setFocusPolicy(Qt::NoFocus);
@@ -1706,7 +1710,7 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, gpu_accuracy_button);
 
     // Setup Renderer API button
-    renderer_status_button = new QPushButton();
+    renderer_status_button = new StatusBarPillButton();
     renderer_status_button->setObjectName(QStringLiteral("RendererStatusBarButton"));
     renderer_status_button->setCheckable(true);
     renderer_status_button->setFocusPolicy(Qt::NoFocus);
@@ -1737,7 +1741,7 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, renderer_status_button);
 
     // Setup Refresh Button
-    refresh_button = new QPushButton();
+    refresh_button = new StatusBarPillButton();
     refresh_button->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
     refresh_button->setObjectName(QStringLiteral("RefreshButton"));
     refresh_button->setFocusPolicy(Qt::NoFocus);
@@ -1765,7 +1769,7 @@ void MainWindow::InitializeWidgets() {
                 button->setParent(holder);
             }
         }
-        graphics_menu_button = new QPushButton(tr("GRAPHICS"));
+        graphics_menu_button = new StatusBarPillButton(tr("GRAPHICS"));
         graphics_menu_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
         graphics_menu_button->setFocusPolicy(Qt::NoFocus);
         graphics_menu_button->setCheckable(true);
@@ -1795,7 +1799,7 @@ void MainWindow::InitializeWidgets() {
         statusBar()->insertPermanentWidget(1, graphics_menu_button);
 
         // DETAILS: the six buttons back on the bar, as in build 11, and the FSR sizes.
-        status_details_button = new QPushButton(tr("DETAILS"));
+        status_details_button = new StatusBarPillButton(tr("DETAILS"));
         status_details_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
         status_details_button->setFocusPolicy(Qt::NoFocus);
         status_details_button->setCheckable(true);
@@ -2185,6 +2189,8 @@ void MainWindow::SetupCustomizeMenu() {
     connect(game_list, &GameList::CustomizeRequested, this, &MainWindow::ToggleCustomizePanel);
     connect(game_list, &GameList::ListViewRequested, this,
             [this] { SetGameListMode(Settings::GameListMode::TreeView); });
+    connect(game_list, &GameList::HomeViewRequested, this,
+            [this] { SetGameListMode(Settings::GameListMode::CarouselView); });
     connect(game_list, &GameList::SettingsRequested, this, &MainWindow::OnConfigure);
 
 
@@ -2394,10 +2400,11 @@ void MainWindow::UpdateGameDetailsPanel() {
         return;
     }
     // The list view has its own columns; the Customize panel takes the same place.
+    const auto mode = UISettings::values.game_list_mode.GetValue();
     const bool show = UISettings::values.show_game_details.GetValue() &&
                       !emulation_running && game_list->isVisible() &&
-                      UISettings::values.game_list_mode.GetValue() !=
-                          Settings::GameListMode::TreeView &&
+                      mode != Settings::GameListMode::TreeView &&
+                      mode != Settings::GameListMode::Switch2View &&
                       (customize_panel == nullptr || !customize_panel->isVisible()) &&
                       game_list->SelectedGame().isValid();
     game_details_panel->setVisible(show);
@@ -2690,6 +2697,7 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Grid_View, &MainWindow::SetGridView);
     connect_menu(ui->action_Tree_View, &MainWindow::SetTreeView);
     connect_menu(ui->action_Carousel_View, &MainWindow::SetCarouselView);
+    connect_menu(ui->action_Switch2_View, &MainWindow::SetSwitch2View);
 
     game_size_actions = new QActionGroup(this);
     game_size_actions->setExclusive(true);
@@ -5413,6 +5421,7 @@ void MainWindow::SetGameListMode(Settings::GameListMode mode) {
     ui->action_Grid_View->setChecked(mode == Settings::GameListMode::GridView);
     ui->action_Tree_View->setChecked(mode == Settings::GameListMode::TreeView);
     ui->action_Carousel_View->setChecked(mode == Settings::GameListMode::CarouselView);
+    ui->action_Switch2_View->setChecked(mode == Settings::GameListMode::Switch2View);
 
     UISettings::values.game_list_mode = mode;
     ui->action_Show_Game_Name->setEnabled(mode != Settings::GameListMode::TreeView);
@@ -5432,6 +5441,10 @@ void MainWindow::SetTreeView() {
 
 void MainWindow::SetCarouselView() {
     SetGameListMode(Settings::GameListMode::CarouselView);
+}
+
+void MainWindow::SetSwitch2View() {
+    SetGameListMode(Settings::GameListMode::Switch2View);
 }
 
 void MainWindow::CheckIconSize() {
@@ -6336,6 +6349,18 @@ void MainWindow::OfferRecommendedSettings() {
         OnSaveConfig();
         LOG_INFO(Config, "Migrated existing config to anti-stutter performance defaults");
     }
+    if (!Settings::values.shader_precache_restored.GetValue()) {
+        Settings::values.shader_precache_restored = true;
+        Settings::values.preload_shaders_on_boot = true;
+        if (Settings::values.precache_shaders.GetValue() == Settings::PrecacheShaders::Off) {
+            constexpr u64 GiB = u64{1} << 30;
+            const bool low_ram = Common::GetMemInfo().TotalPhysicalMemory < 14 * GiB;
+            Settings::values.precache_shaders =
+                low_ram ? Settings::PrecacheShaders::Ask : Settings::PrecacheShaders::Always;
+        }
+        OnSaveConfig();
+        LOG_INFO(Config, "Restored CheezyEmu shader precompilation and boot preload defaults");
+    }
     if (!Settings::values.recommended_settings_prompt_shown.GetValue()) {
         OnApplyRecommendedSettings();
     }
@@ -6747,12 +6772,17 @@ void MainWindow::PrepareShaderPrecache(u64 title_id, const std::filesystem::path
     namespace ShaderWarm = VideoCommon::ShaderWarm;
     ShaderWarm::RequestWarmBeforeStart(false);
     const auto mode = Settings::values.precache_shaders.GetValue();
-    // The precache runs where the disk shader cache loads.
+    // The precache runs where the disk shader cache is enabled.
     if (title_id == 0 || mode == Settings::PrecacheShaders::Off ||
-        !Settings::values.use_disk_shader_cache.GetValue() ||
-        !Settings::values.preload_shaders_on_boot.GetValue()) {
+        !Settings::values.use_disk_shader_cache.GetValue()) {
         return;
     }
+    const auto shader_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir) /
+                            fmt::format("{:016x}", title_id);
+    const bool has_recipe =
+        VideoCommon::Nx2Precompile::FindRecipe(title_id, shader_dir,
+                                               VideoCommon::VulkanPipelineCacheVersion)
+            .has_value();
     if (!ShaderWarm::WarmPending(title_id)) {
         // Precached before: the renderer runs it again only when the driver or the file changed.
         ShaderWarm::RequestWarmBeforeStart(true);
@@ -6788,8 +6818,9 @@ void MainWindow::PrepareShaderPrecache(u64 title_id, const std::filesystem::path
             }
         });
         dialog.Start();
-        dialog.exec();
-        if (!std::filesystem::exists(ShaderWarm::ComputeWarmPath(title_id), ec)) {
+        const int res = dialog.exec();
+        if (!std::filesystem::exists(ShaderWarm::ComputeWarmPath(title_id), ec) &&
+            (res == QDialog::Rejected || !has_recipe)) {
             return;
         }
     }
@@ -8638,6 +8669,52 @@ Service::AM::FrontendAppletParameters MainWindow::LibraryAppletParameters(
         .applet_id = applet_id,
         .applet_type = Service::AM::AppletType::LibraryApplet,
     };
+}
+
+void StatusBarPillButton::paintEvent(QPaintEvent* event) {
+    if (UISettings::values.theme != "phoenix") {
+        QPushButton::paintEvent(event);
+        return;
+    }
+    QStyleOptionButton opt;
+    initStyleOption(&opt);
+
+    const bool hovered = (opt.state & QStyle::State_MouseOver) != 0;
+    const bool pressed = (opt.state & QStyle::State_Sunken) != 0;
+    const bool checked = (opt.state & QStyle::State_On) != 0;
+    const bool enabled = (opt.state & QStyle::State_Enabled) != 0;
+
+    QColor fill = PhoenixTheme::Recolor(QColor(0x2D, 0x24, 0x19));
+    QColor border = PhoenixTheme::Recolor(QColor(0x3C, 0x32, 0x24));
+    qreal border_width = 1.0;
+
+    if (checked) {
+        fill = PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D, 34));
+        border = PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D, 110));
+        border_width = 1.5;
+    }
+    if (hovered && enabled) {
+        fill = fill.lighter(120);
+        border = PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D, 180));
+    }
+    if (pressed && enabled) {
+        fill = PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D, 75));
+        border = PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D, 230));
+    }
+    if (!enabled) {
+        fill.setAlpha(fill.alpha() / 2);
+        border.setAlpha(border.alpha() / 2);
+    }
+
+    QStylePainter p(this);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QRectF pill = QRectF(rect()).adjusted(2.5, 3.5, -2.5, -3.5);
+    const qreal radius = PhoenixTheme::Radius(std::min(pill.height() * 0.5, qreal{11.0}));
+    p.setBrush(fill);
+    p.setPen(QPen(border, border_width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawRoundedRect(pill, radius, radius);
+
+    p.drawControl(QStyle::CE_PushButtonLabel, opt);
 }
 
 void VolumeButton::wheelEvent(QWheelEvent* event) {

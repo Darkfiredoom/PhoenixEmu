@@ -1,4 +1,4 @@
-﻿// SPDX-FileCopyrightText: Copyright 2026 PhoenixEmu Contributors
+// SPDX-FileCopyrightText: Copyright 2026 PhoenixEmu Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
@@ -434,7 +434,7 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
     connect(
         controller_navigation, &ControllerNavigation::TriggerKeyboardEvent, this,
         [this](Qt::Key key) {
-            if (!isActiveWindow()) {
+            if (!isActiveWindow() || !isVisible()) {
                 return;
             }
             if (key == Qt::Key_T) {
@@ -472,6 +472,22 @@ QtHomeMenuDialog::~QtHomeMenuDialog() {
     if (controller_navigation != nullptr) {
         controller_navigation->UnloadController();
     }
+}
+
+void QtHomeMenuDialog::SetEmbedded(bool embedded_) {
+    embedded = embedded_;
+    if (embedded) {
+        setWindowFlags(Qt::Widget);
+        setMinimumSize(0, 0);
+    }
+}
+
+void QtHomeMenuDialog::CloseMenu() {
+    if (embedded) {
+        emit ExitRequested();
+        return;
+    }
+    reject();
 }
 
 void QtHomeMenuDialog::RefreshProfileBadge() {
@@ -774,7 +790,9 @@ void QtHomeMenuDialog::LaunchSelected() {
     }
     const QString path = entry.file_path;
     const u64 program_id = entry.program_id;
-    accept();
+    if (!embedded) {
+        accept();
+    }
     emit LaunchGameRequested(path, program_id);
 }
 
@@ -880,7 +898,7 @@ void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
         ToggleTheme();
         break;
     case 9:
-        reject();
+        CloseMenu();
         break;
     default:
         break;
@@ -1080,6 +1098,12 @@ void QtHomeMenuDialog::UpdateAnimations() {
 }
 
 void QtHomeMenuDialog::paintEvent(QPaintEvent*) {
+    // The Customize panel's Dark / Light choice applies live to the embedded view.
+    if (const bool wanted = UISettings::values.switch2_home_dark_theme.GetValue();
+        wanted != dark_theme) {
+        dark_theme = wanted;
+        art_cache.clear();
+    }
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::TextAntialiasing);
@@ -1839,11 +1863,13 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
             selected_dock_action = -1;
             update();
         } else {
-            reject();
+            CloseMenu();
         }
         return;
     case Qt::Key_F11:
-        isFullScreen() ? showNormal() : showFullScreen();
+        if (!embedded) {
+            isFullScreen() ? showNormal() : showFullScreen();
+        }
         return;
     case Qt::Key_Left:
     case Qt::Key_A:
@@ -2046,7 +2072,7 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
             return;
         }
         if (act == QStringLiteral("exit")) {
-            reject();
+            CloseMenu();
             return;
         }
     }

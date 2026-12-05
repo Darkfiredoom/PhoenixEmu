@@ -566,10 +566,14 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         first_next = &diagnostics_nv;
     }
 
-    if (driver_id == VK_DRIVER_ID_AMD_PROPRIETARY) {
-        // AMD hardware has no 24-bit depth (GPUOpen AMD-Gfx-Drivers#64). The D24 formats this
-        // driver can report don't round two passes' depths to the same value as the guest does,
-        // so store Z24 as D32 and round shader-written depth instead.
+    static const bool amd_force_d32 = [] {
+        const char* value = std::getenv("EDEN_NX2_AMD_FORCE_D32");
+        return value != nullptr && value[0] == '1';
+    }();
+    if (driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && amd_force_d32) {
+        // Opt-in debug toggle: wiping D24_UNORM_S8_UINT forces S8Z24 depth onto D32_SFLOAT_S8_UINT,
+        // which breaks Fermi2D S8Z24->ABGR8->S8Z24 depth copies tested with VK_COMPARE_OP_EQUAL
+        // (e.g. Ocarina of Time's two-pass task+mesh foliage in Kokiri Forest / Deku Tree).
         for (const VkFormat format : {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_X8_D24_UNORM_PACK32}) {
             format_properties[format] = {};
         }

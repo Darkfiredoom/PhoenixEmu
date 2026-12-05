@@ -30,6 +30,8 @@
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/qt_common.h"
+#include "video_core/nx2_precompile.h"
+#include "video_core/pipeline_cache_files.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 
 namespace {
@@ -410,9 +412,21 @@ void GameDetailsPanel::Load() {
     pipeline_cache->setText(tr("Pipeline cache:  %1")
                                 .arg(cache_bytes == 0 ? tr("None yet") : Bytes(cache_bytes)));
     std::error_code error;
-    const bool warm = program_id != 0 &&
-                      std::filesystem::exists(VideoCommon::ShaderWarm::ComputeWarmPath(program_id), error);
-    precompiled->setText(tr("Pre-compiled:  %1").arg(warm ? tr("Yes") : tr("No")));
+    const bool warm =
+        program_id != 0 &&
+        (std::filesystem::exists(VideoCommon::ShaderWarm::ComputeWarmPath(program_id), error) ||
+         std::filesystem::exists(VideoCommon::Nx2Precompile::PrecompiledPath(
+                                     shader_dir, VideoCommon::VulkanPipelineCacheVersion),
+                                 error));
+    const bool has_recipe =
+        !warm && program_id != 0 &&
+        VideoCommon::Nx2Precompile::FindRecipe(program_id, shader_dir,
+                                               VideoCommon::VulkanPipelineCacheVersion)
+            .has_value();
+    precompiled->setText(tr("Pre-compiled:  %1")
+                             .arg(warm         ? tr("Yes")
+                                  : has_recipe ? tr("Ready (on launch)")
+                                               : tr("No")));
     precompile->setText(warm ? tr("Pre-compile Again") : tr("Pre-compile Shaders"));
 
     const bool switch2 = game.data(GameListItemPath::Switch2Role).toBool();

@@ -3013,15 +3013,17 @@ QPushButton#TogglableStatusBarButton, QPushButton#RendererStatusBarButton,
 QPushButton#GPUStatusBarButton, QPushButton#DockingStatusBarButton,
 QPushButton#RefreshButton {
     background-color: #2D2419;
-    border: 1px solid rgba(255, 230, 180, 18);
+    /* Opaque: a translucent rounded border is drawn as sides plus corner arcs that overlap at
+       the joins, which left bright dots at each pill's corners. */
+    border: 1px solid #3C3224;
     border-radius: 11px;
     padding: 2px 12px;
     font-weight: 700;
 }
 
 QPushButton#HomeAddGamesButton, QPushButton#HomeUserButton {
-    background-color: rgba(255, 200, 61, 36);
-    border: 1px solid rgba(255, 200, 61, 110);
+    background-color: #4A3A1A;
+    border: 1px solid #8C7031;
     border-radius: 16px;
     padding: 7px 18px;
     color: #FFD966;
@@ -3443,8 +3445,8 @@ QStatusBar {
 
 QPushButton#RendererStatusBarButton:checked, QPushButton#GPUStatusBarButton:checked,
 QPushButton#DockingStatusBarButton:checked, QPushButton#TogglableStatusBarButton:checked {
-    background-color: rgba(255, 200, 61, 34);
-    border: 2px solid rgba(255, 200, 61, 90);
+    background-color: #423319;
+    border: 2px solid #856826;
     color: #FFD966;
 }
 

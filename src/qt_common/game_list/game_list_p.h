@@ -222,6 +222,7 @@ public:
             }
             case Settings::GameListMode::GridView:
             case Settings::GameListMode::CarouselView:
+            case Settings::GameListMode::Switch2View:
                 return row1;
             default:
                 break;

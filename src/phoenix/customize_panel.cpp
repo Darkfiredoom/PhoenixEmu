@@ -399,7 +399,8 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
     {
         QVBoxLayout* const s = add_section(tr("Games"));
         s->addWidget(new QLabel(tr("Display mode")));
-        mode_group = Segments(s, {tr("List"), tr("Grid"), tr("Home")}, [this](int id) {
+        mode_group = Segments(s, {tr("List"), tr("Grid"), tr("Home"), tr("Switch 2")},
+                              [this](int id) {
             if (set_mode) {
                 set_mode(static_cast<Settings::GameListMode>(id));
             }
@@ -863,8 +864,9 @@ void CustomizePanel::Refresh() {
     cards_group->button(static_cast<int>(std::min(v.game_card_style.GetValue(), 3U)))
         ->setChecked(true);
     const bool home = v.game_list_mode.GetValue() == Settings::GameListMode::CarouselView;
+    const bool switch2_home = v.game_list_mode.GetValue() == Settings::GameListMode::Switch2View;
     carousel_options->setVisible(home);
-    icon_options->setVisible(!home);
+    icon_options->setVisible(!home && !switch2_home);
     layout_group->button(static_cast<int>(std::min(v.carousel_layout.GetValue(), 3U)))
         ->setChecked(true);
     // The stack's options; the shelf uses them too (the row and the library do not).

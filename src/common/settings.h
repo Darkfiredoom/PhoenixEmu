@@ -701,7 +701,7 @@ struct Values {
                                                   Category::RendererAdvanced};
 
     SwitchableSetting<bool> preload_shaders_on_boot{linkage,
-                                                    false,
+                                                    true,
                                                     "preload_shaders_on_boot",
                                                     Category::RendererAdvanced,
                                                     Specialization::Default,
@@ -742,7 +742,7 @@ struct Values {
     // its shader recipe, the pipelines earlier sessions saved and the game files' own compute
     // programs), with a Skip button on the loading screen.
     SwitchableSetting<PrecacheShaders> precache_shaders{linkage,
-                                                        PrecacheShaders::Off,
+                                                        PrecacheShaders::Always,
                                                         "precache_shaders",
                                                         Category::RendererAdvanced,
                                                         Specialization::Default,
@@ -1119,6 +1119,9 @@ struct Values {
     // One-time migration to smooth anti-stutter defaults (async shaders, no reactive flushing, etc.).
     Setting<bool> perf_defaults_v2_migrated{linkage, false, "perf_defaults_v2_migrated",
                                             Category::Miscellaneous};
+    // One-time restoration of CheezyEmu shader precompilation & boot preload defaults.
+    Setting<bool> shader_precache_restored{linkage, false, "shader_precache_restored",
+                                           Category::Miscellaneous};
 
     // Network
     Setting<std::string> network_interface{linkage, std::string(), "network_interface",

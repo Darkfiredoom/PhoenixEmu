@@ -22,6 +22,7 @@
 #include "shader_recompiler/frontend/ampere/program_capture.h"
 #include "shader_recompiler/frontend/ampere/program_override.h"
 #include "shader_recompiler/program_header.h"
+#include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 
 namespace VideoCommon::Nx2Recipe {
 namespace {
@@ -34,9 +35,17 @@ constexpr u64 NativeHashTag = 0x4f554e4345000002ULL; // shader_environment.cpp N
 constexpr size_t SphSize = sizeof(Shader::ProgramHeader);
 constexpr size_t NativeHeaderSize = 128;
 constexpr size_t EnvHeaderSize = 76;    // GenericEnvironment::Serialize up to the code
-constexpr size_t GraphicsKeySize = 1056;
 constexpr size_t KeyHashesSize = 48;    // six u64 shader hashes at the start of a graphics key
-constexpr size_t StateSize = GraphicsKeySize - KeyHashesSize;
+constexpr size_t StateSize = sizeof(Vulkan::FixedPipelineState);
+constexpr size_t GraphicsKeySize = KeyHashesSize + StateSize;
+constexpr size_t StateSizeV54 = 1008;
+constexpr size_t V55InsertOffset = offsetof(Vulkan::FixedPipelineState, sample_mask);
+constexpr size_t V55InsertSize =
+    offsetof(Vulkan::FixedPipelineState, dynamic_state) - V55InsertOffset;
+static_assert(StateSize == 1080);
+static_assert(V55InsertOffset == 72);
+static_assert(V55InsertSize == 72);
+static_assert(StateSize - StateSizeV54 == V55InsertSize);
 constexpr size_t ComputeKeySize = 24;
 constexpr u32 Format = 1;
 constexpr std::string_view RecipeMagic{"NX2RCP01"};
@@ -650,7 +659,13 @@ std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted,
     }
     r.Get<u64>();
     r.Get<u32>();
-    r.Get<u32>();
+    const u32 recipe_cache_version = r.Get<u32>();
+    const bool upgrade_v54_to_v55 = (recipe_cache_version == 54 && cache_version == 55);
+    if (recipe_cache_version != cache_version && !upgrade_v54_to_v55) {
+        throw std::runtime_error(
+            fmt::format("precompile recipe cache version {} cannot assemble for {}",
+                        recipe_cache_version, cache_version));
+    }
 
     std::unordered_map<u64, const X::Program*> by_fingerprint;
     for (const auto& p : extracted.programs) {
@@ -729,9 +744,21 @@ std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted,
     }
 
     const u32 state_count = r.Get<u32>();
-    std::vector<Bytes> states(state_count);
+    const size_t input_state_size = upgrade_v54_to_v55 ? StateSizeV54 : StateSize;
+    std::vector<std::vector<u8>> states(state_count);
     for (auto& state : states) {
-        state = r.Take(StateSize);
+        const Bytes raw_state = r.Take(input_state_size);
+        if (upgrade_v54_to_v55) {
+            state.resize(StateSize, 0);
+            std::memcpy(state.data(), raw_state.data(), V55InsertOffset);
+            const std::array<u32, 2> default_sample_mask{0xffffu, ~0u};
+            std::memcpy(state.data() + V55InsertOffset, default_sample_mask.data(),
+                        sizeof(default_sample_mask));
+            std::memcpy(state.data() + V55InsertOffset + V55InsertSize,
+                        raw_state.data() + V55InsertOffset, StateSizeV54 - V55InsertOffset);
+        } else {
+            state.assign(raw_state.begin(), raw_state.end());
+        }
     }
 
     // Records, and the environments they use, renumbered.

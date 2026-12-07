@@ -274,23 +274,52 @@ std::vector<Member> Sarc(Bytes data) {
     return members;
 }
 
+bool HasNonShaderMediaExtension(std::string_view path) noexcept {
+    std::string lower(path);
+    for (char& ch : lower) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    static constexpr std::array<std::string_view, 28> kNonShaderExt{
+        ".bntx.zs", ".bntx",  ".bfstm", ".bfwav", ".bfsar", ".bnk",   ".wem",
+        ".pck",     ".ogg",   ".opus",  ".wav",   ".flac",  ".aac",   ".mp4",
+        ".webm",    ".mkv",   ".bk2",   ".bik",   ".png",   ".jpg",   ".jpeg",
+        ".webp",    ".dds",   ".tga",   ".txt",   ".json",  ".xml",   ".csv",
+    };
+    for (const std::string_view ext : kNonShaderExt) {
+        if (lower.size() >= ext.size() && lower.compare(lower.size() - ext.size(), ext.size(), ext) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// One extraction worker: its zstd context and the place it reports to.
 class Walker {
 public:
     using Found = std::function<void(Stage, Bytes control, Bytes code, std::string origin,
                                      std::string variation)>;
+    using ShouldStop = std::function<bool()>;
 
-    Walker(const Zstd& zstd_, Found found_, std::vector<std::string>& errors_, Stats& stats_)
+    Walker(const Zstd& zstd_, Found found_, std::vector<std::string>& errors_, Stats& stats_,
+           ShouldStop should_stop_ = {})
         : zstd{zstd_}, found{std::move(found_)}, errors{errors_}, stats{stats_},
-          context{ZSTD_createDCtx()} {}
+          should_stop{std::move(should_stop_)}, context{ZSTD_createDCtx()} {}
 
     ~Walker() {
         ZSTD_freeDCtx(context);
     }
 
-    void File(const VirtualFile& file, const std::string& path) {
+    void File(const VirtualFile& file, const std::string& path, bool recipe_filtered = false) {
+        if (Stopped()) {
+            return;
+        }
         const size_t size = file->GetSize();
         ++stats.files;
+        if (recipe_filtered && HasNonShaderMediaExtension(path)) {
+            return;
+        }
         if (size > MaxBlob) {
             // Large media and data: only a container at the start would be read whole.
             const auto head = file->ReadBytes(PeekBytes, 0);
@@ -301,12 +330,33 @@ public:
             errors.push_back(path + ": container larger than 1 GiB was not read");
             return;
         }
+        if (size > PeekBytes * 4) {
+            const auto prefix = file->ReadBytes(PeekBytes * 2, 0);
+            if (IsZstd(prefix)) {
+                bool peek_non_container = false;
+                Guard(path, [&] {
+                    const auto preview = Inflate(zstd, context, prefix, PeekBytes);
+                    if (preview.size() == PeekBytes &&
+                        (!LooksLikeContainer(preview) || IsZstd(preview))) {
+                        ++stats.peeked_only;
+                        stats.file_bytes += prefix.size();
+                        peek_non_container = true;
+                    }
+                });
+                if (peek_non_container || Stopped()) {
+                    return;
+                }
+            }
+        }
         const std::vector<u8> data = file->ReadAllBytes();
         stats.file_bytes += data.size();
         Guard(path, [&] { Top(data, path); });
     }
 
 private:
+    bool Stopped() const {
+        return should_stop && should_stop();
+    }
     template <typename F>
     void Guard(const std::string& where, F&& f) {
         try {
@@ -348,7 +398,7 @@ private:
     }
 
     void Walk(Bytes data, const std::string& label, int depth) {
-        if (depth > MaxDepth || data.size() < 8) {
+        if (Stopped() || depth > MaxDepth || data.size() < 8) {
             return;
         }
         if (IsZstd(data)) {
@@ -362,6 +412,9 @@ private:
         } else if (Starts(data, "SARC")) {
             ++stats.containers;
             for (const auto& member : Sarc(data)) {
+                if (Stopped()) {
+                    return;
+                }
                 const std::string where = label + "/" + member.name;
                 Guard(where, [&] { Walk(member.data, where, depth + 1); });
             }
@@ -392,6 +445,9 @@ private:
         auto it = data.begin();
         while ((it = std::search(it, data.end(), BnshMagic.begin(), BnshMagic.end())) !=
                data.end()) {
+            if (Stopped()) {
+                return any;
+            }
             const size_t base = static_cast<size_t>(it - data.begin());
             const size_t size =
                 base + 0x20 <= data.size() ? size_t{Load<u32>(data, base + 0x1c)} : 0;
@@ -422,6 +478,9 @@ private:
         static constexpr std::array slots{Stage::Vertex,   Stage::TessControl, Stage::TessEval,
                                           Stage::Geometry, Stage::Fragment,    Stage::Compute};
         for (u32 v = 0; v < count; ++v) {
+            if (Stopped()) {
+                return;
+            }
             const u64 program = Load<u64>(d, table + 0x40 * u64{v} + 0x10);
             if (program == 0) {
                 continue;
@@ -757,6 +816,7 @@ private:
     Found found;
     std::vector<std::string>& errors;
     Stats& stats;
+    ShouldStop should_stop;
     ZSTD_DCtx* context;
 };
 
@@ -841,7 +901,11 @@ u64 Fingerprint(std::span<const u8> control, std::span<const u8> code) {
 }
 
 Result Extract(std::span<const VirtualDir> roots, unsigned threads, Progress* progress,
-               std::stop_token stop) {
+               std::stop_token stop, const std::unordered_set<u64>* filter_fingerprints) {
+    Result result;
+    if (filter_fingerprints != nullptr && filter_fingerprints->empty()) {
+        return result;
+    }
     Zstd zstd;
     LoadDictionaries(roots, zstd);
     std::vector<FileItem> files;
@@ -854,7 +918,6 @@ Result Extract(std::span<const VirtualDir> roots, unsigned threads, Progress* pr
         progress->files_total = files.size();
     }
 
-    Result result;
     std::mutex mutex;
     struct Seen {
         u32 index;
@@ -862,47 +925,66 @@ Result Extract(std::span<const VirtualDir> roots, unsigned threads, Progress* pr
     };
     std::unordered_map<u64, Seen> seen;
     std::unordered_map<std::string, size_t> variation_index;
+    std::atomic<bool> all_found{false};
+    const bool recipe_filtered = filter_fingerprints != nullptr;
 
     const unsigned count =
         threads ? threads : std::max(1u, std::thread::hardware_concurrency());
     std::atomic<size_t> next{0};
     std::vector<std::vector<std::string>> errors(count);
     std::vector<Stats> stats(count);
+    const auto should_stop = [&] {
+        return stop.stop_requested() || all_found.load(std::memory_order_relaxed);
+    };
     const auto work = [&](unsigned worker) {
         size_t current = 0;
         Walker walker(
             zstd,
             [&](Stage stage, Bytes control, Bytes code, std::string origin, std::string variation) {
+                if (should_stop()) {
+                    return;
+                }
                 // Only the control bytes a fingerprint covers matter to the program; keep them all
                 // (the translator reads up to the section's own length).
                 const u64 fp = Fingerprint(control, code);
+                if (filter_fingerprints != nullptr && !filter_fingerprints->contains(fp)) {
+                    return;
+                }
                 std::scoped_lock lock{mutex};
                 auto [it, inserted] = seen.try_emplace(fp, Seen{0, current});
                 if (inserted) {
                     it->second.index = static_cast<u32>(result.programs.size());
                     result.programs.push_back({stage, fp, {control.begin(), control.end()},
                                                {code.begin(), code.end()}, origin});
+                    if (filter_fingerprints != nullptr &&
+                        seen.size() >= filter_fingerprints->size()) {
+                        all_found.store(true, std::memory_order_relaxed);
+                    }
                 } else if (current < it->second.file) {
                     it->second.file = current;
                     result.programs[it->second.index].origin = origin;
                 }
-                auto [v, added] = variation_index.try_emplace(variation, result.variations.size());
-                if (added) {
-                    result.variations.push_back({std::move(variation), {}});
-                }
-                auto& members = result.variations[v->second].programs;
-                if (std::find(members.begin(), members.end(), it->second.index) == members.end()) {
-                    members.push_back(it->second.index);
+                if (filter_fingerprints == nullptr) {
+                    auto [v, added] =
+                        variation_index.try_emplace(variation, result.variations.size());
+                    if (added) {
+                        result.variations.push_back({std::move(variation), {}});
+                    }
+                    auto& members = result.variations[v->second].programs;
+                    if (std::find(members.begin(), members.end(), it->second.index) ==
+                        members.end()) {
+                        members.push_back(it->second.index);
+                    }
                 }
             },
-            errors[worker], stats[worker]);
-        while (!stop.stop_requested()) {
+            errors[worker], stats[worker], should_stop);
+        while (!should_stop()) {
             current = next.fetch_add(1);
             if (current >= files.size()) {
                 break;
             }
             try {
-                walker.File(files[current].file, files[current].path);
+                walker.File(files[current].file, files[current].path, recipe_filtered);
             } catch (const std::exception& e) {
                 errors[worker].push_back(files[current].path + ": " + e.what());
             }

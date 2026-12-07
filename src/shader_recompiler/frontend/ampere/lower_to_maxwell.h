@@ -1,4 +1,6 @@
+#if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic ignored "-Wshadow"
+#endif
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Encoding reference: Mesa NAK sm70_encode.rs (MIT), Copyright 2022 Collabora, Ltd.

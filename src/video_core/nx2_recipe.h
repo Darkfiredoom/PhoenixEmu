@@ -26,9 +26,12 @@
 
 #pragma once
 
+#include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "common/common_types.h"
@@ -80,6 +83,11 @@ struct Header {
 /// The recipe's header, without reading the rest.
 [[nodiscard]] std::optional<Header> ReadHeader(std::span<const u8> recipe);
 
+/// The set of program fingerprints named by the recipe, so RomFS extraction can keep only the
+/// programs this recipe actually uses and stop as soon as they are all found.
+[[nodiscard]] std::optional<std::unordered_set<u64>> ReadProgramFingerprints(
+    std::span<const u8> recipe);
+
 /// 32 bytes of a game's program (dense: at least half not zero) found in a recipe.
 struct CodeMatch {
     u64 fingerprint{};
@@ -97,5 +105,13 @@ struct CodeMatch {
 [[nodiscard]] std::vector<u8> Assemble(std::span<const u8> recipe,
                                        const FileSys::Nx2ShaderExtract::Result& programs,
                                        u32 cache_version, Report& report, unsigned threads = 0);
+
+/// Streams an assembled precompiled file of `cache_version` directly to `out_path` without holding
+/// the multi-hundred-megabyte output buffer and expanded environments in memory at once.
+[[nodiscard]] bool AssembleToFile(std::span<const u8> recipe,
+                                  const FileSys::Nx2ShaderExtract::Result& programs,
+                                  u32 cache_version, const std::filesystem::path& out_path,
+                                  Report& report, unsigned threads = 0,
+                                  const std::function<bool()>& cancel = {});
 
 } // namespace VideoCommon::Nx2Recipe

@@ -402,6 +402,10 @@ void RequestSkipWarm() {
     skip_warm.store(true, std::memory_order_relaxed);
 }
 
+bool SkipRequested() noexcept {
+    return skip_warm.load(std::memory_order_relaxed);
+}
+
 bool TakeSkipWarm() {
     return skip_warm.exchange(false, std::memory_order_relaxed);
 }

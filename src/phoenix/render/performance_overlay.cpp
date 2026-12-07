@@ -27,7 +27,10 @@
 #include "qt_common/config/uisettings.h"
 #include "qt_common/qt_common.h"
 #include "video_core/gpu.h"
+#include "video_core/nx2_stutter_trace.h"
 #include "video_core/renderer_base.h"
+#include "video_core/shader_notify.h"
+#include "video_core/vulkan_common/vulkan_pipeline_binary_cache.h"
 
 namespace {
 constexpr int FullHeight = 54;
@@ -125,6 +128,11 @@ void PerformanceOverlay::Relayout() {
     if (!compact) {
         if (ui.perf_overlay_graph.GetValue()) {
             add(Cell::Kind::Graph, GraphWidth);
+        }
+        if (!m_shader_text.isEmpty() || !m_shader_detail.isEmpty()) {
+            add(Cell::Kind::Shaders,
+                std::max(value.horizontalAdvance(m_shader_text),
+                         label.horizontalAdvance(m_shader_detail)));
         }
         if (!m_upscale_text.isEmpty() || !m_frame_gen_text.isEmpty()) {
             add(Cell::Kind::Status, std::max(value.horizontalAdvance(m_upscale_text),
@@ -240,6 +248,35 @@ void PerformanceOverlay::UpdateStats(const Core::PerfStatsResults& results,
     }
     m_upscale_text = m_main_window->UpscaleStatusText();
     m_frame_gen_text = m_main_window->FrameGenStatusText();
+
+    int building = 0;
+    if (Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan) {
+        building = Vulkan::PipelineBinaryCache::PipelinesCompiling();
+    } else if (QtCommon::system != nullptr && QtCommon::system->IsPoweredOn()) {
+        building = QtCommon::system->GPU().ShaderNotify().ShadersBuilding();
+    }
+    const auto& lookups = VideoCommon::StutterTrace::g_totals.lookups;
+    const u64 misses =
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::GraphicsNew)].load(
+            std::memory_order_relaxed) +
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::ComputeNew)].load(
+            std::memory_order_relaxed);
+    const u64 hits =
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::GraphicsPrebuilt)].load(
+            std::memory_order_relaxed) +
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::GraphicsBackground)].load(
+            std::memory_order_relaxed) +
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::ComputePrebuilt)].load(
+            std::memory_order_relaxed);
+    m_shaders_active = building > 0;
+    if (building > 0 || misses > 0) {
+        m_shader_text = building > 0 ? tr("%1 COMPILING").arg(building)
+                                     : tr("%1 NEW").arg(misses);
+        m_shader_detail = tr("CACHE %1 / MISS %2").arg(hits).arg(misses);
+    } else {
+        m_shader_text.clear();
+        m_shader_detail.clear();
+    }
 
     const auto memory = Common::GetProcessMemoryUsage();
     const u64 ram = memory.working_set != 0 ? memory.working_set : memory.commit;
@@ -392,6 +429,14 @@ void PerformanceOverlay::paintEvent(QPaintEvent*) {
             }
             break;
         }
+        case Cell::Kind::Shaders:
+            painter.setFont(m_value);
+            painter.setPen(m_shaders_active ? Slow : Text);
+            painter.drawText(cell.x, row1, m_shader_text);
+            painter.setFont(m_label);
+            painter.setPen(Dim);
+            painter.drawText(cell.x, row2, m_shader_detail);
+            break;
         case Cell::Kind::Status: {
             painter.setFont(m_value);
             const bool both = !m_upscale_text.isEmpty() && !m_frame_gen_text.isEmpty();

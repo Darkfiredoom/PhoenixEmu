@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <stdexcept>
 #include <thread>
@@ -105,13 +106,13 @@ struct Reader {
 };
 
 template <typename F>
-void ParallelFor(size_t count, unsigned threads, F&& body) {
+void ParallelFor(size_t count, unsigned threads, F&& body, const std::function<bool()>& cancel = {}) {
     const unsigned n = threads ? threads : std::max(1u, std::thread::hardware_concurrency());
     std::atomic<size_t> next{0};
     std::vector<std::jthread> pool;
     for (unsigned t = 0; t < n; ++t) {
         pool.emplace_back([&] {
-            for (size_t i; (i = next.fetch_add(1)) < count;) {
+            for (size_t i; (!cancel || !cancel()) && (i = next.fetch_add(1)) < count;) {
                 body(i);
             }
         });
@@ -394,6 +395,29 @@ std::optional<Header> ReadHeader(std::span<const u8> recipe) {
     }
 }
 
+std::optional<std::unordered_set<u64>> ReadProgramFingerprints(std::span<const u8> recipe) {
+    try {
+        const auto body = Decompress(recipe);
+        Reader r{body};
+        if (r.Get<u32>() != Format) {
+            return std::nullopt;
+        }
+        r.Get<u64>();
+        r.Get<u32>();
+        r.Get<u32>();
+        const u32 program_count = r.Get<u32>();
+        std::unordered_set<u64> fingerprints;
+        fingerprints.reserve(program_count);
+        for (u32 i = 0; i < program_count; ++i) {
+            fingerprints.insert(r.Get<u64>());
+            r.Take(4);
+        }
+        return fingerprints;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 std::vector<u8> MakeRecipe(std::span<const u8> precompiled, const X::Result& extracted,
                            const Header& header, Report& report, unsigned threads) {
     if (precompiled.size() < 24 ||
@@ -650,8 +674,16 @@ std::vector<u8> MakeRecipe(std::span<const u8> precompiled, const X::Result& ext
     return Compress(body.bytes);
 }
 
-std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted, u32 cache_version,
-                         Report& report, unsigned threads) {
+namespace {
+
+template <typename EmitResult>
+bool AssembleCore(std::span<const u8> recipe, const X::Result& extracted, u32 cache_version,
+                  Report& report, unsigned threads, const std::function<bool()>& cancel,
+                  EmitResult&& emit_result) {
+    const auto cancelled = [&] { return cancel && cancel(); };
+    if (cancelled()) {
+        return false;
+    }
     const auto body = Decompress(recipe);
     Reader r{body};
     if (r.Get<u32>() != Format) {
@@ -668,6 +700,7 @@ std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted,
     }
 
     std::unordered_map<u64, const X::Program*> by_fingerprint;
+    by_fingerprint.reserve(extracted.programs.size());
     for (const auto& p : extracted.programs) {
         by_fingerprint.try_emplace(p.fingerprint, &p);
     }
@@ -686,28 +719,42 @@ std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted,
             programs[i].source = it->second;
         }
     }
-    ParallelFor(program_count, threads, [&](size_t i) {
-        if (programs[i].source) {
-            programs[i].lowered =
-                Lower(stages[i], programs[i].source->control, programs[i].source->code,
-                      programs[i].error);
-        }
-    });
+    ParallelFor(
+        program_count, threads,
+        [&](size_t i) {
+            if (programs[i].source) {
+                programs[i].lowered =
+                    Lower(stages[i], programs[i].source->control, programs[i].source->code,
+                          programs[i].error);
+            }
+        },
+        cancel);
+    if (cancelled()) {
+        return false;
+    }
     for (const auto& p : programs) {
         report.programs_failed += p.source && !p.lowered ? 1 : 0;
     }
 
-    // Environments: the facts with the program's code and header put back.
+    // Environments: validate metadata cleanly first, materializing full bytes one at a time on write
+    // so multi-hundred-megabyte titles (like Ocarina of Time: ~1.17 GiB) do not duplicate in RAM.
     const u32 fact_count = r.Get<u32>();
-    struct Env {
+    struct EnvMeta {
         s64 program = -1;
-        std::vector<u8> bytes;
+        u8 flags{};
+        Bytes facts;
+        size_t tables_end{};
+        Stage stage{};
         u64 hash{};
         u32 shared{};
         std::array<u32, 3> workgroup{};
+        std::optional<std::array<u8, SphSize>> mesh_header;
     };
-    std::vector<Env> envs(fact_count);
+    std::vector<EnvMeta> envs(fact_count);
     for (u32 i = 0; i < fact_count; ++i) {
+        if (cancelled()) {
+            return false;
+        }
         const u32 program = r.Get<u32>();
         const u8 flags = r.Get<u8>();
         r.Take(3);
@@ -718,29 +765,24 @@ std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted,
         }
         const auto& lowered = *programs[program].lowered;
         const auto parts = Parse(facts, false);
-        Writer env;
-        env.Put(static_cast<u64>(lowered.code.size() * sizeof(u64)));
-        env.Put(facts.subspan(8, EnvHeaderSize - 8));
-        PutRaw(env, lowered.code.data(), lowered.code.size() * sizeof(u64));
-        env.Put(facts.subspan(EnvHeaderSize, parts.tables_end - EnvHeaderSize));
-        const auto tail = facts.subspan(parts.tables_end);
         if (parts.stage == Stage::Compute) {
+            const auto tail = facts.subspan(parts.tables_end);
             envs[i].workgroup = Load<std::array<u32, 3>>(tail, 0);
             envs[i].shared = Load<u32>(tail, 12);
-        } else {
-            PutRaw(env, lowered.code.data(), SphSize);
         }
-        env.Put(tail);
         if (flags & MeshHeaderFromCode) {
             const auto header = MeshHeader(*programs[program].source);
             if (!header) {
                 continue;
             }
-            env.Put(Bytes{header->data(), header->size()});
+            envs[i].mesh_header = header;
         }
         envs[i].program = program;
+        envs[i].flags = flags;
+        envs[i].facts = facts;
+        envs[i].tables_end = parts.tables_end;
+        envs[i].stage = parts.stage;
         envs[i].hash = lowered.hash;
-        envs[i].bytes = std::move(env.bytes);
     }
 
     const u32 state_count = r.Get<u32>();
@@ -768,6 +810,9 @@ std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted,
     std::vector<u32> env_list;
     u32 written = 0;
     for (u32 i = 0; i < record_count; ++i) {
+        if ((i & 0x3FF) == 0 && cancelled()) {
+            return false;
+        }
         const u8 kind = r.Get<u8>();
         const u8 count = r.Get<u8>();
         r.Take(2);
@@ -818,24 +863,29 @@ std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted,
         }
         ++written;
     }
+    states.clear();
+    states.shrink_to_fit();
+    env_slot.clear();
+    env_slot.shrink_to_fit();
 
-    // NX2PREP1: header, environment index, records, environments.
-    Writer out;
-    out.Put(PrecompiledMagic.data(), PrecompiledMagic.size());
-    out.Put(cache_version);
-    out.Put(static_cast<u32>(env_list.size()));
-    out.Put(written);
-    out.Put(u32{0});
-    u64 at = 24 + 16 * u64{env_list.size()} + records.bytes.size();
-    for (const u32 id : env_list) {
-        out.Put(at);
-        out.Put(static_cast<u64>(envs[id].bytes.size()));
-        at += envs[id].bytes.size();
-    }
-    out.Put(records.bytes);
-    for (const u32 id : env_list) {
-        out.Put(envs[id].bytes);
-    }
+    const auto build_env = [&](u32 id, Writer& env) {
+        env.bytes.clear();
+        const auto& meta = envs[id];
+        const auto& lowered = *programs[static_cast<size_t>(meta.program)].lowered;
+        env.Put(static_cast<u64>(lowered.code.size() * sizeof(u64)));
+        env.Put(meta.facts.subspan(8, EnvHeaderSize - 8));
+        PutRaw(env, lowered.code.data(), lowered.code.size() * sizeof(u64));
+        env.Put(meta.facts.subspan(EnvHeaderSize, meta.tables_end - EnvHeaderSize));
+        const auto tail = meta.facts.subspan(meta.tables_end);
+        if (meta.stage != Stage::Compute) {
+            PutRaw(env, lowered.code.data(), SphSize);
+        }
+        env.Put(tail);
+        if (meta.mesh_header) {
+            env.Put(Bytes{meta.mesh_header->data(), meta.mesh_header->size()});
+        }
+    };
+
     report.programs = program_count;
     report.environments = static_cast<u32>(env_list.size());
     report.records = written;
@@ -845,7 +895,118 @@ std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted,
             report.errors.push_back(p.error);
         }
     }
-    return std::move(out.bytes);
+
+    return emit_result(written, env_list, records.bytes, build_env);
+}
+
+} // Anonymous namespace
+
+std::vector<u8> Assemble(std::span<const u8> recipe, const X::Result& extracted, u32 cache_version,
+                         Report& report, unsigned threads) {
+    std::vector<u8> assembled;
+    AssembleCore(
+        recipe, extracted, cache_version, report, threads, {},
+        [&](u32 written, const std::vector<u32>& env_list, std::vector<u8>& record_bytes,
+            const auto& build_env) {
+            Writer scratch;
+            std::vector<std::vector<u8>> built(env_list.size());
+            u64 at = 24 + 16 * u64{env_list.size()} + record_bytes.size();
+            Writer out;
+            out.Put(PrecompiledMagic.data(), PrecompiledMagic.size());
+            out.Put(cache_version);
+            out.Put(static_cast<u32>(env_list.size()));
+            out.Put(written);
+            out.Put(u32{0});
+            for (size_t i = 0; i < env_list.size(); ++i) {
+                build_env(env_list[i], scratch);
+                out.Put(at);
+                out.Put(static_cast<u64>(scratch.bytes.size()));
+                at += scratch.bytes.size();
+                built[i] = scratch.bytes;
+            }
+            out.Put(record_bytes);
+            record_bytes.clear();
+            record_bytes.shrink_to_fit();
+            for (auto& b : built) {
+                out.Put(b);
+                b.clear();
+                b.shrink_to_fit();
+            }
+            assembled = std::move(out.bytes);
+            return true;
+        });
+    return assembled;
+}
+
+bool AssembleToFile(std::span<const u8> recipe, const FileSys::Nx2ShaderExtract::Result& extracted,
+                    u32 cache_version, const std::filesystem::path& out_path, Report& report,
+                    unsigned threads, const std::function<bool()>& cancel) {
+    const auto cancelled = [&] { return cancel && cancel(); };
+    bool ok = AssembleCore(
+        recipe, extracted, cache_version, report, threads, cancel,
+        [&](u32 written, const std::vector<u32>& env_list, std::vector<u8>& record_bytes,
+            const auto& build_env) {
+            std::ofstream file(out_path, std::ios::binary | std::ios::trunc);
+            if (!file) {
+                return false;
+            }
+            // Write header + zeroed index placeholder first, then records, then stream each
+            // environment directly to disk while accumulating its actual [offset, size] index entry.
+            Writer header;
+            header.Put(PrecompiledMagic.data(), PrecompiledMagic.size());
+            header.Put(cache_version);
+            header.Put(static_cast<u32>(env_list.size()));
+            header.Put(written);
+            header.Put(u32{0});
+            file.write(reinterpret_cast<const char*>(header.bytes.data()),
+                       static_cast<std::streamsize>(header.bytes.size()));
+
+            const std::vector<u8> index_placeholder(env_list.size() * 16, u8{0});
+            if (!index_placeholder.empty()) {
+                file.write(reinterpret_cast<const char*>(index_placeholder.data()),
+                           static_cast<std::streamsize>(index_placeholder.size()));
+            }
+            if (!record_bytes.empty()) {
+                file.write(reinterpret_cast<const char*>(record_bytes.data()),
+                           static_cast<std::streamsize>(record_bytes.size()));
+            }
+            u64 at = 24 + u64{env_list.size()} * 16 + record_bytes.size();
+            record_bytes.clear();
+            record_bytes.shrink_to_fit();
+
+            Writer index_bytes;
+            index_bytes.bytes.reserve(env_list.size() * 16);
+            Writer scratch;
+            for (size_t i = 0; i < env_list.size(); ++i) {
+                if ((i & 0xFF) == 0 && cancelled()) {
+                    return false;
+                }
+                build_env(env_list[i], scratch);
+                const u64 sz = scratch.bytes.size();
+                index_bytes.Put(at);
+                index_bytes.Put(sz);
+                at += sz;
+                if (!scratch.bytes.empty()) {
+                    file.write(reinterpret_cast<const char*>(scratch.bytes.data()),
+                               static_cast<std::streamsize>(scratch.bytes.size()));
+                }
+                if (!file) {
+                    return false;
+                }
+            }
+            file.seekp(24, std::ios::beg);
+            if (!index_bytes.bytes.empty()) {
+                file.write(reinterpret_cast<const char*>(index_bytes.bytes.data()),
+                           static_cast<std::streamsize>(index_bytes.bytes.size()));
+            }
+            file.flush();
+            return static_cast<bool>(file);
+        });
+    if (!ok) {
+        std::error_code ec;
+        std::filesystem::remove(out_path, ec);
+    }
+    return ok;
 }
 
 } // namespace VideoCommon::Nx2Recipe

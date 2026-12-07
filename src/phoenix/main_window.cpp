@@ -74,6 +74,7 @@
 #include "phoenix/recommended_settings_dialog.h"
 #include "phoenix/shader_warm_dialog.h"
 #include "video_core/nx2_precompile.h"
+#include "video_core/nx2_stutter_trace.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/shader_warm/shader_warm_builder.h"
 #ifdef LICHII_NX_TOOLS
@@ -1397,6 +1398,17 @@ void MainWindow::InitializeWidgets() {
             render_window->setFocus();
         }
     });
+    connect(loading_screen, &LoadingScreen::CancelRequested, this, [this] {
+        if (!emulation_running || shutdown_game_in_progress || shutdown_dialog) {
+            return;
+        }
+        play_time_manager->Stop();
+        if (OnShutdownBegin()) {
+            OnShutdownBeginDialog();
+        } else {
+            OnEmulationStopped();
+        }
+    });
 
     multiplayer_state = new MultiplayerState(this, game_list->GetModel(), ui->action_Leave_Room,
                                              ui->action_Show_Room, *QtCommon::system);
@@ -2057,6 +2069,19 @@ void MainWindow::ConnectWidgetEvents() {
     connect(game_list, &GameList::OpenFolderRequested, this, &MainWindow::OnGameListOpenFolder);
     connect(game_list, &GameList::OpenTransferableShaderCacheRequested, this,
             [this](u64 program_id) { QtCommon::Path::OpenShaderCache(program_id, this); });
+    connect(game_list, &GameList::ManageShaderRecipesRequested, this, [this](u64 program_id) {
+        ShaderRecipeDialog dialog(program_id, this);
+        connect(&dialog, &ShaderRecipeDialog::PrecompileRequested, this, [this](u64 target_id) {
+            const std::string path = game_list->GamePathForProgramId(target_id);
+            if (!path.empty()) {
+                OnGameListPrepareShaderWarm(target_id, path);
+            } else {
+                QMessageBox::information(this, tr("Precache Shaders"),
+                                         tr("Could not locate this game in the current game list."));
+            }
+        });
+        dialog.exec();
+    });
     connect(game_list, &GameList::RemoveInstalledEntryRequested, this,
             &MainWindow::OnGameListRemoveInstalledEntry);
     connect(game_list, &GameList::RemoveFileRequested, this, &MainWindow::OnGameListRemoveFile);
@@ -6419,6 +6444,15 @@ void MainWindow::OnSaveSyncDialog() {
 
 void MainWindow::OnShaderRecipeDialog() {
     ShaderRecipeDialog dialog(this);
+    connect(&dialog, &ShaderRecipeDialog::PrecompileRequested, this, [this](u64 target_id) {
+        const std::string path = game_list->GamePathForProgramId(target_id);
+        if (!path.empty()) {
+            OnGameListPrepareShaderWarm(target_id, path);
+        } else {
+            QMessageBox::information(this, tr("Precache Shaders"),
+                                     tr("Could not locate this game in the current game list."));
+        }
+    });
     dialog.exec();
 }
 
@@ -7638,6 +7672,24 @@ void MainWindow::UpdateStatusBar() {
     } else {
         shader_building_label->setVisible(false);
     }
+    const auto& lookups = VideoCommon::StutterTrace::g_totals.lookups;
+    const u64 misses =
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::GraphicsNew)].load(
+            std::memory_order_relaxed) +
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::ComputeNew)].load(
+            std::memory_order_relaxed);
+    const u64 hits =
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::GraphicsPrebuilt)].load(
+            std::memory_order_relaxed) +
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::GraphicsBackground)].load(
+            std::memory_order_relaxed) +
+        lookups[static_cast<size_t>(VideoCommon::StutterTrace::Lookup::ComputePrebuilt)].load(
+            std::memory_order_relaxed);
+    shader_building_label->setToolTip(
+        tr("Shaders currently building: %1\nPipeline cache hits: %2 | New misses: %3")
+            .arg(shaders_building)
+            .arg(hits)
+            .arg(misses));
 
     const auto res_info = Settings::values.resolution_info;
     const auto res_scale = res_info.up_factor;

@@ -634,6 +634,20 @@ void GameList::ApplyPicture(u64 program_id, const std::vector<u8>& png) {
     UpdateIconSizes();
 }
 
+std::string GameList::GamePathForProgramId(u64 program_id) {
+    std::string found;
+    if (program_id == 0) {
+        return found;
+    }
+    ForEachGameItem([&](GameListItemPath& item) {
+        if (found.empty() &&
+            item.data(GameListItemPath::ProgramIdRole).toULongLong() == program_id) {
+            found = item.data(GameListItemPath::FullPathRole).toString().toStdString();
+        }
+    });
+    return found;
+}
+
 void GameList::FindPictureOnline(u64 program_id) {
     QString name;
     ForEachGameItem([&](GameListItemPath& item) {
@@ -1232,6 +1246,9 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
     // play. One is recorded from this player's own pipeline cache, or added from a file.
     QMenu* const recipe_menu = context_menu.addMenu(tr("Shader Recipe"));
     recipe_menu->menuAction()->setVisible(program_id != 0);
+    connect(recipe_menu->addAction(tr("Manage Shaders & Recipes...")), &QAction::triggered, this,
+            [this, program_id] { emit ManageShaderRecipesRequested(program_id); });
+    recipe_menu->addSeparator();
     connect(recipe_menu->addAction(tr("Record from My Play and Start Game...")), &QAction::triggered,
             this, [this, program_id, path] {
                 const QString file = QFileDialog::getSaveFileName(

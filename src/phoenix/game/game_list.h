@@ -129,6 +129,8 @@ public:
     void ToggleFavoriteGame(u64 program_id) {
         ToggleFavorite(program_id);
     }
+    /// Returns the first matching ROM file path for `program_id`, or empty if absent.
+    [[nodiscard]] std::string GamePathForProgramId(u64 program_id);
 
 public slots:
     void SetNupConversionRunning(bool running);
@@ -145,6 +147,7 @@ signals:
     void OpenFolderRequested(u64 program_id, GameListOpenTarget target,
                              const std::string& game_path);
     void OpenTransferableShaderCacheRequested(u64 program_id);
+    void ManageShaderRecipesRequested(u64 program_id);
     void PrepareShaderWarmRequested(u64 program_id, const std::string& game_path);
     void DeleteShaderWarmRequested(u64 program_id);
     void RemoveInstalledEntryRequested(u64 program_id, QtCommon::Game::InstalledEntryType type);

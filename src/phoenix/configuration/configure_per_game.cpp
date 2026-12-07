@@ -24,6 +24,8 @@
 #include <QFrame>
 #include <QScrollArea>
 #include <QAbstractButton>
+#include "phoenix/configuration/configure_per_game.h"
+#include "phoenix/shader_recipe_dialog.h"
 #include <QBuffer>
 #include <QByteArray>
 #include <QCheckBox>
@@ -651,6 +653,16 @@ void ConfigurePerGame::BuildShell() {
     ui->groupBox->setMaximumWidth(QWIDGETSIZE_MAX);
     ui->groupBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     overview_column->addWidget(ui->groupBox);
+    if (title_id != 0) {
+        auto* const shaders_btn = new QPushButton(tr("Manage Shaders && Recipes..."), overview);
+        shaders_btn->setToolTip(
+            tr("Inspect, import, export, or clear precompiled shaders and recipes for this game."));
+        connect(shaders_btn, &QPushButton::clicked, this, [this] {
+            ShaderRecipeDialog dialog(title_id, this);
+            dialog.exec();
+        });
+        overview_column->addWidget(shaders_btn, 0, Qt::AlignLeft);
+    }
     overview_column->addStretch(1);
     ui->tabWidget->insertTab(0, overview, tr("Overview"));
 

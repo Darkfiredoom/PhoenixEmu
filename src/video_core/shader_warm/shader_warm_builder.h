@@ -87,6 +87,7 @@ bool TakeWarmBeforeStart();
 /// Skip button of the loading screen: the running precache stops after its current builds and the
 /// game starts. Taken (and cleared) by the renderer.
 void RequestSkipWarm();
+[[nodiscard]] bool SkipRequested() noexcept;
 bool TakeSkipWarm();
 
 /// The GPU driver, device and pipeline cache version pipelines were precached for.

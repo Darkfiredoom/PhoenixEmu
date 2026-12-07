@@ -19,6 +19,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "common/common_types.h"
@@ -64,13 +65,16 @@ struct Result {
 
 struct Progress {
     std::atomic<u64> files_done{};
-    u64 files_total{};
+    std::atomic<u64> files_total{};
 };
 
 /// Directories are scanned in order (base game first, then updates and add-ons); a program found
-/// in several keeps its first origin. `threads` 0 uses the hardware's.
+/// in several keeps its first origin. `threads` 0 uses the hardware's. When
+/// `filter_fingerprints` is provided, only programs whose fingerprint is in that set are kept, and
+/// scanning stops early once every requested fingerprint is found.
 [[nodiscard]] Result Extract(std::span<const VirtualDir> roots, unsigned threads = 0,
-                             Progress* progress = nullptr, std::stop_token stop = {});
+                             Progress* progress = nullptr, std::stop_token stop = {},
+                             const std::unordered_set<u64>* filter_fingerprints = nullptr);
 
 /// The fingerprint of one program (see the file comment).
 [[nodiscard]] u64 Fingerprint(std::span<const u8> control, std::span<const u8> code);

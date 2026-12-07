@@ -468,6 +468,15 @@ size_t GetTotalPipelineWorkers(const Device& device) {
                     "(EDEN_NX2_PIPELINE_WORKERS overrides)");
         return std::min<size_t>(max_core_threads, 2ULL);
     }
+    if (const u64 total_ram = Common::GetMemInfo().TotalPhysicalMemory;
+        total_ram > 0 && total_ram < (14ULL << 30)) {
+        const size_t capped = std::min<size_t>(max_core_threads, 3ULL);
+        LOG_WARNING(Render_Vulkan,
+                    "Low system RAM ({:.1f} GiB < 14 GiB): limiting pipeline build threads to {} "
+                    "(EDEN_NX2_PIPELINE_WORKERS overrides)",
+                    static_cast<double>(total_ram) / static_cast<double>(1ULL << 30), capped);
+        return capped;
+    }
 #ifdef __ANDROID__
     const int configured = AndroidSettings::values.pipeline_worker_count.GetValue();
     const int clamped = std::clamp(configured, 2, 8);
@@ -1593,18 +1602,28 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
         // The title's shader recipe, put together with this copy of the game the first time
         // (the game's files are read for their shader programs: about half a minute).
         std::shared_ptr<RecipeRun> recipe;
-        if (VideoCommon::Nx2Precompile::Mode() != 0) {
-            if (callback) {
+        if (VideoCommon::Nx2Precompile::Mode() != 0 && !ShaderWarm::SkipRequested()) {
+            if (callback && VideoCommon::Nx2Precompile::NeedsAssembly(title_id, base_dir,
+                                                                      CACHE_VERSION)) {
                 callback(VideoCore::LoadCallbackStage::Warm, 0, 0);
             }
             const auto file = VideoCommon::Nx2Precompile::EnsurePrecompiledFile(
-                title_id, base_dir, CACHE_VERSION, stop_loading);
-            if (!file.empty() && !stop_loading.stop_requested()) {
+                title_id, base_dir, CACHE_VERSION, stop_loading,
+                [&callback](std::size_t done, std::size_t total) {
+                    if (callback) {
+                        callback(VideoCore::LoadCallbackStage::Warm, done, total);
+                    }
+                });
+            if (!file.empty() && !stop_loading.stop_requested() &&
+                !ShaderWarm::SkipRequested()) {
                 recipe = AddRecipeJobs(file, precache_graphics, precached_pipelines);
             }
         }
         PrecacheShaders(title_id, std::move(precache_graphics), std::move(precached_pipelines),
                         stop_loading, callback, std::move(recipe));
+        std::ignore = ShaderWarm::TakeSkipWarm();
+    } else {
+        std::ignore = ShaderWarm::TakeSkipWarm();
     }
     if (stop_loading.stop_requested()) {
         background_pipelines.Stop();
@@ -1783,12 +1802,26 @@ std::shared_ptr<PipelineCache::RecipeRun> PipelineCache::AddRecipeJobs(
             run->claimed.insert(job.graphics_hash);
         }
     }
+    static std::atomic<u64> next_recipe_run_id{1};
+    const u64 run_id = next_recipe_run_id.fetch_add(1, std::memory_order_relaxed);
     jobs.reserve(jobs.size() + offsets.size());
     for (const u64 offset : offsets) {
         // The hash stays 0: the run keeps the hashes of what it built (see PrecacheShaders).
-        jobs.push_back({0, [this, run, offset]() -> bool {
-            std::ifstream in(run->file, std::ios::binary);
-            in.exceptions(std::ifstream::failbit | std::ifstream::badbit);
+        jobs.push_back({0, [this, run, run_id, offset]() -> bool {
+            struct ThreadRecipeFile {
+                u64 run_id = 0;
+                std::ifstream stream;
+            };
+            thread_local ThreadRecipeFile tls_file;
+            if (tls_file.run_id != run_id || !tls_file.stream.is_open() ||
+                !tls_file.stream.good()) {
+                tls_file.stream.close();
+                tls_file.stream.clear();
+                tls_file.stream.open(run->file, std::ios::binary);
+                tls_file.stream.exceptions(std::ifstream::failbit | std::ifstream::badbit);
+                tls_file.run_id = run_id;
+            }
+            std::ifstream& in = tls_file.stream;
             in.seekg(static_cast<std::streamoff>(offset));
             std::array<u8, 4> head;
             std::array<u32, Maxwell::MaxShaderProgram> ids{};
@@ -2258,6 +2291,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
     if (jobs.empty() && !compute_pending) {
         LOG_INFO(Render_Vulkan, "Shader precache: nothing to precache");
         VideoCommon::StutterTrace::BootMarker("precache_end", "seconds=0.000 built=0");
+        std::ignore = ShaderWarm::TakeSkipWarm();
         return;
     }
 
@@ -2266,8 +2300,15 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
     // own heaps (vulkan_host_allocator.h) the builds really do use every thread they get, for as
     // long as the build lasts, and the rest of the PC has to stay usable meanwhile.
     const size_t hardware_threads = std::clamp<size_t>(std::thread::hardware_concurrency(), 1, 64);
-    const size_t num_threads = hardware_threads > 4 ? hardware_threads - 2
-                                                    : (std::max<size_t>)(hardware_threads - 1, 1);
+    size_t num_threads = hardware_threads > 4 ? hardware_threads - 2
+                                              : (std::max<size_t>)(hardware_threads - 1, 1);
+    if (const u64 total_ram = Common::GetMemInfo().TotalPhysicalMemory;
+        total_ram > 0 && total_ram < (14ULL << 30)) {
+        num_threads = std::min<size_t>(num_threads, 3ULL);
+    }
+    const auto initial_room = Common::GetSystemCommitRoom();
+    const size_t initial_allowed =
+        initial_room ? PrecacheThreadsForRoom(*initial_room, num_threads) : num_threads;
     // Shared by the build threads and, after Skip, the thread that carries on during the game.
     // The build threads are its last member: destroyed (joined) first.
     struct BuildState {
@@ -2286,7 +2327,7 @@ void PipelineCache::PrecacheShaders(u64 title_id, std::vector<PrecacheJob> jobs,
     const auto state = std::make_shared<BuildState>();
     state->jobs = std::move(jobs);
     state->built.resize(state->jobs.size());
-    state->allowed_threads = num_threads;
+    state->allowed_threads = initial_allowed;
     const size_t num_jobs = state->jobs.size();
     u32 short_of_memory_ticks = 0;
     u32 memory_check_ticks = 0;

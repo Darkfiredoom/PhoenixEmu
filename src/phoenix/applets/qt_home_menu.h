@@ -22,10 +22,12 @@ class System;
 
 class ControllerNavigation;
 class GameListModel;
+class QHideEvent;
 class QKeyEvent;
 class QMouseEvent;
 class QPaintEvent;
 class QResizeEvent;
+class QShowEvent;
 class QTimer;
 class QWheelEvent;
 
@@ -80,11 +82,14 @@ signals:
                              const std::string& game_path);
     void ConfigureGameRequested(const std::string& file_path);
     void ConfigureEmulatorRequested();
+    void SettingsChanged();
     /// Embedded mode only: Exit / Back at the root of the HOME Menu.
     void ExitRequested();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -136,6 +141,8 @@ private:
     void PaintGameSheet(QPainter& p);
     void PaintScreenshotsAlbum(QPainter& p);
     void PaintNoticeOverlay(QPainter& p);
+    void PaintSettingsOverlay(QPainter& p);
+    void ActivateSettingsAction(int action_idx);
 
     Core::System& system;
     GameListModel* model = nullptr;
@@ -174,6 +181,9 @@ private:
     int notice_dock_idx = -1;
     QString notice_title;
     QString notice_body;
+
+    bool settings_open = false;
+    int selected_settings_action = 0;
 
     double scroll_px = 0.0;
     double target_scroll_px = 0.0;

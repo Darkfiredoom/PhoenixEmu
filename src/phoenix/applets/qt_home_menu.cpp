@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFontMetrics>
+#include <QHideEvent>
 #include <QKeyEvent>
 #include <QLinearGradient>
 #include <QLocale>
@@ -19,6 +20,7 @@
 #include <QPainterPath>
 #include <QRegularExpression>
 #include <QSet>
+#include <QShowEvent>
 #include <QTimer>
 #include <QUrl>
 #include <QWheelEvent>
@@ -461,7 +463,9 @@ QtHomeMenuDialog::QtHomeMenuDialog(Core::System& system_, GameListModel* model_,
     anim_timer = new QTimer(this);
     anim_timer->setInterval(16);
     connect(anim_timer, &QTimer::timeout, this, &QtHomeMenuDialog::UpdateAnimations);
-    anim_timer->start();
+    if (isVisible()) {
+        anim_timer->start();
+    }
 
     RefreshProfileBadge();
     ReloadEntries();
@@ -713,6 +717,16 @@ void QtHomeMenuDialog::MoveSelection(int delta_x, int delta_y) {
         update();
         return;
     }
+    if (settings_open) {
+        constexpr int SettingsRowCount = 6;
+        const int delta = delta_y != 0 ? delta_y : delta_x;
+        if (delta != 0) {
+            selected_settings_action =
+                (selected_settings_action + delta + SettingsRowCount) % SettingsRowCount;
+            update();
+        }
+        return;
+    }
     if (sheet_open) {
         selected_sheet_action =
             HomeMenuNavigation::MoveSheetSelection(selected_sheet_action, delta_x + delta_y);
@@ -753,7 +767,54 @@ void QtHomeMenuDialog::ToggleTheme() {
     dark_theme = !dark_theme;
     UISettings::values.switch2_home_dark_theme = dark_theme;
     art_cache.clear();
+    emit SettingsChanged();
     update();
+}
+
+void QtHomeMenuDialog::ActivateSettingsAction(int action_idx) {
+    switch (action_idx) {
+    case 0:
+        ToggleTheme();
+        break;
+    case 1: {
+        const auto next =
+            Settings::values.use_docked_mode.GetValue() == Settings::ConsoleMode::Docked
+                ? Settings::ConsoleMode::Handheld
+                : Settings::ConsoleMode::Docked;
+        Settings::values.use_docked_mode.SetValue(next);
+        emit SettingsChanged();
+        update();
+        break;
+    }
+    case 2:
+        UISettings::values.show_perf_overlay.SetValue(
+            !UISettings::values.show_perf_overlay.GetValue());
+        emit SettingsChanged();
+        update();
+        break;
+    case 3: {
+        const auto next =
+            Settings::values.precache_shaders.GetValue() == Settings::PrecacheShaders::Off
+                ? Settings::PrecacheShaders::Ask
+                : Settings::PrecacheShaders::Off;
+        Settings::values.precache_shaders.SetValue(next);
+        emit SettingsChanged();
+        update();
+        break;
+    }
+    case 4:
+        CycleUserProfile(0);
+        emit SettingsChanged();
+        update();
+        break;
+    case 5:
+        settings_open = false;
+        update();
+        emit ConfigureEmulatorRequested();
+        break;
+    default:
+        break;
+    }
 }
 
 void QtHomeMenuDialog::CycleCategory(int delta) {
@@ -895,7 +956,9 @@ void QtHomeMenuDialog::ActivateSwitch2DockAction(int index) {
         break;
     }
     case 8:
-        ToggleTheme();
+        settings_open = true;
+        selected_settings_action = 0;
+        update();
         break;
     case 9:
         CloseMenu();
@@ -1092,9 +1155,23 @@ void QtHomeMenuDialog::UpdateAnimations() {
         dirty = true;
     }
 
-    if (dirty || !album_open) {
+    if (isVisible() && (dirty || !album_open)) {
         update();
     }
+}
+
+void QtHomeMenuDialog::showEvent(QShowEvent* event) {
+    QDialog::showEvent(event);
+    if (anim_timer != nullptr && !anim_timer->isActive()) {
+        anim_timer->start();
+    }
+}
+
+void QtHomeMenuDialog::hideEvent(QHideEvent* event) {
+    if (anim_timer != nullptr) {
+        anim_timer->stop();
+    }
+    QDialog::hideEvent(event);
 }
 
 void QtHomeMenuDialog::paintEvent(QPaintEvent*) {
@@ -1119,6 +1196,9 @@ void QtHomeMenuDialog::paintEvent(QPaintEvent*) {
     }
     if (album_open) {
         PaintScreenshotsAlbum(p);
+    }
+    if (settings_open) {
+        PaintSettingsOverlay(p);
     }
     if (notice_open) {
         PaintNoticeOverlay(p);
@@ -1842,12 +1922,114 @@ void QtHomeMenuDialog::PaintNoticeOverlay(QPainter& p) {
     p.restore();
 }
 
+void QtHomeMenuDialog::PaintSettingsOverlay(QPainter& p) {
+    const auto tok = ThemeTokens(dark_theme);
+    p.save();
+    p.fillRect(rect(), tok.modal_scrim);
+
+    const double w = std::min(540.0, width() - 64.0);
+    const double row_h = 44.0;
+    const int rows_count = 6;
+    const double h = 136.0 + rows_count * (row_h + 6.0);
+    const QRectF card((width() - w) * 0.5, (height() - h) * 0.5, w, h);
+
+    p.setPen(QPen(tok.border, 1.5));
+    p.setBrush(tok.surface);
+    p.drawRoundedRect(card, 18, 18);
+
+    PaintSwitch2DockIcon(p, QRectF(card.left() + 24, card.top() + 20, 40, 40), 8, tok);
+
+    QFont tf = font();
+    tf.setPixelSize(20);
+    tf.setWeight(QFont::Bold);
+    p.setFont(tf);
+    p.setPen(tok.text_primary);
+    p.drawText(QRectF(card.left() + 76, card.top() + 22, w - 104, 36),
+               Qt::AlignLeft | Qt::AlignVCenter, tr("System Settings"));
+
+    const QString docked_val =
+        Settings::values.use_docked_mode.GetValue() == Settings::ConsoleMode::Docked
+            ? tr("TV (Docked)")
+            : tr("Handheld");
+    const QString perf_val =
+        UISettings::values.show_perf_overlay.GetValue() ? tr("On") : tr("Off");
+    const QString precache_val =
+        Settings::values.precache_shaders.GetValue() == Settings::PrecacheShaders::Off
+            ? tr("Off")
+            : (Settings::values.precache_shaders.GetValue() == Settings::PrecacheShaders::Ask
+                   ? tr("Ask")
+                   : tr("Always"));
+    const QString profile_val =
+        profiles.empty() ? tr("Player") : profiles[active_profile_pos].name;
+
+    struct RowSpec {
+        QString label;
+        QString value;
+    };
+    const std::array<RowSpec, 6> rows = {{
+        {tr("HOME Menu Theme"), dark_theme ? tr("Basic Black") : tr("Basic White")},
+        {tr("Console Output Mode"), docked_val},
+        {tr("Performance Overlay"), perf_val},
+        {tr("Shader Precache on Boot"), precache_val},
+        {tr("Active User Profile"), profile_val},
+        {tr("All Emulator Settings..."), tr("Open")},
+    }};
+
+    QFont rf = font();
+    rf.setPixelSize(14);
+    rf.setWeight(QFont::DemiBold);
+    QFont vf = font();
+    vf.setPixelSize(13);
+
+    for (int i = 0; i < rows_count; ++i) {
+        const QRectF row_rect(card.left() + 24, card.top() + 76 + i * (row_h + 6.0), w - 48,
+                              row_h);
+        const bool selected = (i == selected_settings_action);
+        if (selected) {
+            const QLinearGradient ring = MakeSwitch2FocusGradient(row_rect, focus_phase);
+            p.setPen(QPen(QBrush(ring), 2.2));
+            p.setBrush(tok.surface_alt);
+        } else {
+            p.setPen(QPen(tok.border, 1.0));
+            p.setBrush(tok.bg);
+        }
+        p.drawRoundedRect(row_rect, 10, 10);
+
+        p.setFont(rf);
+        p.setPen(tok.text_primary);
+        p.drawText(QRectF(row_rect.left() + 14, row_rect.top(), row_rect.width() * 0.62, row_h),
+                   Qt::AlignLeft | Qt::AlignVCenter, rows[i].label);
+
+        p.setFont(vf);
+        p.setPen(selected ? tok.accent_text : tok.text_secondary);
+        p.drawText(QRectF(row_rect.left() + row_rect.width() * 0.5, row_rect.top(),
+                          row_rect.width() * 0.5 - 14, row_h),
+                   Qt::AlignRight | Qt::AlignVCenter, rows[i].value);
+
+        ui_targets.push_back({row_rect, i, QStringLiteral("settings_row")});
+    }
+
+    const QRectF close_btn(card.right() - 128, card.bottom() - 52, 104, 34);
+    p.setPen(QPen(tok.border, 1.2));
+    p.setBrush(tok.surface_alt);
+    p.drawRoundedRect(close_btn, 10, 10);
+    p.setFont(rf);
+    p.setPen(tok.text_primary);
+    p.drawText(close_btn, Qt::AlignCenter, tr("Close"));
+    ui_targets.push_back({close_btn, -1, QStringLiteral("settings_close")});
+
+    p.restore();
+}
+
 void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
     switch (event->key()) {
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
         if (notice_open) {
             notice_open = false;
+            update();
+        } else if (settings_open) {
+            settings_open = false;
             update();
         } else if (album_open) {
             if (album_viewer_open) {
@@ -1909,6 +2091,8 @@ void QtHomeMenuDialog::keyPressEvent(QKeyEvent* event) {
         if (notice_open) {
             notice_open = false;
             update();
+        } else if (settings_open) {
+            ActivateSettingsAction(selected_settings_action);
         } else if (album_open) {
             if (!album_viewer_open && !screenshots.empty()) {
                 OpenScreenshotInViewer(selected_album_idx);
@@ -1971,12 +2155,27 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
         if (notice_open && !act.startsWith(QStringLiteral("notice_"))) {
             continue;
         }
-        if (album_open && !notice_open && !act.startsWith(QStringLiteral("album_"))) {
+        if (settings_open && !notice_open && !act.startsWith(QStringLiteral("settings_"))) {
             continue;
         }
-        if (sheet_open && !notice_open && !album_open &&
+        if (album_open && !notice_open && !settings_open &&
+            !act.startsWith(QStringLiteral("album_"))) {
+            continue;
+        }
+        if (sheet_open && !notice_open && !settings_open && !album_open &&
             !act.startsWith(QStringLiteral("sheet_"))) {
             continue;
+        }
+
+        if (act == QStringLiteral("settings_close")) {
+            settings_open = false;
+            update();
+            return;
+        }
+        if (act == QStringLiteral("settings_row") && it->index >= 0) {
+            selected_settings_action = it->index;
+            ActivateSettingsAction(it->index);
+            return;
         }
 
         if (act == QStringLiteral("notice_close")) {
@@ -2082,6 +2281,11 @@ void QtHomeMenuDialog::mousePressEvent(QMouseEvent* event) {
         update();
         return;
     }
+    if (settings_open) {
+        settings_open = false;
+        update();
+        return;
+    }
     if (album_open) {
         return;
     }
@@ -2128,10 +2332,14 @@ void QtHomeMenuDialog::mouseMoveEvent(QMouseEvent* event) {
         if (notice_open && !it->action.startsWith(QStringLiteral("notice_"))) {
             continue;
         }
-        if (album_open && !notice_open && !it->action.startsWith(QStringLiteral("album_"))) {
+        if (settings_open && !notice_open && !it->action.startsWith(QStringLiteral("settings_"))) {
             continue;
         }
-        if (sheet_open && !notice_open && !album_open &&
+        if (album_open && !notice_open && !settings_open &&
+            !it->action.startsWith(QStringLiteral("album_"))) {
+            continue;
+        }
+        if (sheet_open && !notice_open && !settings_open && !album_open &&
             !it->action.startsWith(QStringLiteral("sheet_"))) {
             continue;
         }
@@ -2141,7 +2349,7 @@ void QtHomeMenuDialog::mouseMoveEvent(QMouseEvent* event) {
         }
         break;
     }
-    if (next_action.isEmpty() && !sheet_open && !album_open && !notice_open) {
+    if (next_action.isEmpty() && !sheet_open && !settings_open && !album_open && !notice_open) {
         for (auto it = tile_targets.rbegin(); it != tile_targets.rend(); ++it) {
             if (it->rect.contains(pos)) {
                 next_tile = it->index;
@@ -2161,7 +2369,7 @@ void QtHomeMenuDialog::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void QtHomeMenuDialog::mouseDoubleClickEvent(QMouseEvent* event) {
-    if (sheet_open || album_open || notice_open) {
+    if (sheet_open || settings_open || album_open || notice_open) {
         return;
     }
     const QPointF pos = event->position();

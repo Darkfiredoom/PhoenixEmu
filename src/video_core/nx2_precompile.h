@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -64,12 +65,18 @@ struct Recipe {
 [[nodiscard]] std::optional<Recipe> FindRecipe(u64 title_id, const std::filesystem::path& title_dir,
                                                u32 cache_version);
 
+/// True when a recipe exists and `precompiled.fork-v<cache_version>.nx2prep` is missing or
+/// came from another recipe (so EnsurePrecompiledFile will gather shaders from game files).
+[[nodiscard]] bool NeedsAssembly(u64 title_id, const std::filesystem::path& title_dir,
+                                 u32 cache_version);
+
 /// The precompiled file to prepare: the title's own file when it is there and was not assembled
 /// from an older recipe, else one assembled now from the recipe and the running game's files
 /// (written through a temporary file). Empty when there is neither. Takes tens of seconds and
 /// about the file's size in memory while it assembles: call it off the UI and GPU threads.
-[[nodiscard]] std::filesystem::path EnsurePrecompiledFile(u64 title_id,
-                                                          const std::filesystem::path& title_dir,
-                                                          u32 cache_version, std::stop_token stop);
+[[nodiscard]] std::filesystem::path EnsurePrecompiledFile(
+    u64 title_id, const std::filesystem::path& title_dir, u32 cache_version,
+    std::stop_token stop = {},
+    const std::function<void(std::size_t done, std::size_t total)>& progress_cb = {});
 
 } // namespace VideoCommon::Nx2Precompile

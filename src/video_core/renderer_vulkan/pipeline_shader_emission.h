@@ -7,6 +7,9 @@
 #include <filesystem>
 #include <fstream>
 #include <span>
+#include <string>
+#include <system_error>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -79,6 +82,33 @@ inline Shader::Profile StageProfileForSubgroupSize(const Device& device, Shader:
 inline void OverrideSpirv(u64 shader_hash, std::vector<u32>& code) {
     static const char* const folder = std::getenv("EDEN_NX2_SPIRV_OVERRIDE");
     if (folder == nullptr || folder[0] == '\0') {
+        return;
+    }
+    static const std::unordered_set<u64> available_hashes = [] {
+        std::unordered_set<u64> hashes;
+        std::error_code ec;
+        for (const auto& entry :
+             std::filesystem::directory_iterator(std::filesystem::path{folder}, ec)) {
+            if (ec || !entry.is_regular_file(ec)) {
+                continue;
+            }
+            const auto path = entry.path();
+            if (path.extension() != ".spv") {
+                continue;
+            }
+            const std::string stem = path.stem().string();
+            if (stem.size() != 16) {
+                continue;
+            }
+            char* end = nullptr;
+            const u64 parsed = std::strtoull(stem.c_str(), &end, 16);
+            if (end == stem.c_str() + stem.size()) {
+                hashes.insert(parsed);
+            }
+        }
+        return hashes;
+    }();
+    if (!available_hashes.contains(shader_hash)) {
         return;
     }
     const std::filesystem::path path =

@@ -72,6 +72,8 @@ signals:
     /// Signals that this widget is completely hidden now and should be replaced with the other
     /// widget
     void Hidden();
+    /// Emitted when the user clicks Cancel on the loading screen to abort booting.
+    void CancelRequested();
 
 private:
 #ifndef PHOENIX_QT_MOVIE_MISSING
@@ -85,6 +87,7 @@ private:
 
     QGraphicsOpacityEffect* opacity_effect = nullptr;
     QPushButton* skip_button = nullptr;
+    QPushButton* cancel_button = nullptr;
     /// The fire loading bar drawn in place of the progress bar (loading_screen.cpp).
     QWidget* flame_progress = nullptr;
     /// The game's icon, painted over the stage text.

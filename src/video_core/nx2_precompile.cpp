@@ -25,7 +25,9 @@
 #include "common/cityhash.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/memory_detect.h"
 #include "core/file_sys/nx2_shader_extract.h"
+#include "video_core/shader_warm/shader_warm_builder.h"
 
 namespace VideoCommon::Nx2Precompile {
 namespace {
@@ -67,22 +69,33 @@ std::string LegacySourceText(const std::filesystem::path& recipe) {
     return fmt::format("{}\n{}\n", Common::FS::PathToUTF8String(recipe), FileStamp(recipe));
 }
 
-/// Whether the file at `path` holds exactly `bytes`.
-bool SameBytes(const std::filesystem::path& path, std::span<const u8> bytes) {
+/// Whether both files exist and hold the exact same bytes (streaming 1 MiB chunks).
+bool SameFileBytes(const std::filesystem::path& a, const std::filesystem::path& b) {
     std::error_code error;
-    if (std::filesystem::file_size(path, error) != bytes.size() || error) {
+    const auto size_a = std::filesystem::file_size(a, error);
+    if (error) {
         return false;
     }
-    std::ifstream file(path, std::ios::binary);
-    std::vector<char> chunk(size_t{1} << 20);
-    size_t at = 0;
-    while (at < bytes.size()) {
-        const size_t wanted = std::min(chunk.size(), bytes.size() - at);
-        if (!file.read(chunk.data(), static_cast<std::streamsize>(wanted)) ||
-            std::memcmp(chunk.data(), bytes.data() + at, wanted) != 0) {
+    const auto size_b = std::filesystem::file_size(b, error);
+    if (error || size_a != size_b) {
+        return false;
+    }
+    std::ifstream fa(a, std::ios::binary);
+    std::ifstream fb(b, std::ios::binary);
+    if (!fa || !fb) {
+        return false;
+    }
+    std::vector<char> chunk_a(size_t{1} << 20);
+    std::vector<char> chunk_b(size_t{1} << 20);
+    size_t remaining = static_cast<size_t>(size_a);
+    while (remaining > 0) {
+        const size_t wanted = std::min(chunk_a.size(), remaining);
+        if (!fa.read(chunk_a.data(), static_cast<std::streamsize>(wanted)) ||
+            !fb.read(chunk_b.data(), static_cast<std::streamsize>(wanted)) ||
+            std::memcmp(chunk_a.data(), chunk_b.data(), wanted) != 0) {
             return false;
         }
-        at += wanted;
+        remaining -= wanted;
     }
     return true;
 }
@@ -152,7 +165,9 @@ unsigned Threads() {
         if (const char* value = std::getenv("EDEN_NX2_PRECOMPILE_THREADS")) {
             return static_cast<unsigned>(std::clamp(std::atoi(value), 1, 16));
         }
-        return std::clamp(std::thread::hardware_concurrency() / 4, 1U, 6U);
+        const unsigned base = std::clamp(std::thread::hardware_concurrency() / 4, 1U, 6U);
+        const u64 ram = Common::GetMemInfo().TotalPhysicalMemory;
+        return (ram > 0 && ram < (14ULL << 30)) ? std::min(base, 2U) : base;
     }();
     return threads;
 }
@@ -221,8 +236,27 @@ std::optional<Recipe> FindRecipe(u64 title_id, const std::filesystem::path& titl
     return std::nullopt;
 }
 
-std::filesystem::path EnsurePrecompiledFile(u64 title_id, const std::filesystem::path& title_dir,
-                                            u32 cache_version, std::stop_token stop) {
+bool NeedsAssembly(u64 title_id, const std::filesystem::path& title_dir, u32 cache_version) {
+    const auto recipe = FindRecipe(title_id, title_dir, cache_version);
+    if (!recipe) {
+        return false;
+    }
+    const auto precompiled = PrecompiledPath(title_dir, cache_version);
+    std::error_code error;
+    if (!std::filesystem::exists(precompiled, error)) {
+        return true;
+    }
+    std::ifstream note(SourcePath(precompiled), std::ios::binary);
+    if (!note) {
+        return false;
+    }
+    const std::string previous{std::istreambuf_iterator<char>(note), {}};
+    return previous != SourceText(*recipe) && previous != LegacySourceText(recipe->path);
+}
+
+std::filesystem::path EnsurePrecompiledFile(
+    u64 title_id, const std::filesystem::path& title_dir, u32 cache_version, std::stop_token stop,
+    const std::function<void(std::size_t done, std::size_t total)>& progress_cb) {
     const auto precompiled = PrecompiledPath(title_dir, cache_version);
     std::error_code error;
     const bool have_file = std::filesystem::exists(precompiled, error);
@@ -264,72 +298,115 @@ std::filesystem::path EnsurePrecompiledFile(u64 title_id, const std::filesystem:
     const auto seconds = [&begin] {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     };
+    const auto cancelled = [&stop] {
+        return stop.stop_requested() || VideoCommon::ShaderWarm::SkipRequested();
+    };
+    if (cancelled()) {
+        return {};
+    }
     const auto roots = OpenGameFiles(title_id);
-    if (roots.empty()) {
-        LOG_WARNING(Render_Vulkan, "Precompiled pipelines: the game's files cannot be read, "
-                                   "the recipe is not assembled");
+    if (roots.empty() || cancelled()) {
+        if (roots.empty()) {
+            LOG_WARNING(Render_Vulkan, "Precompiled pipelines: the game's files cannot be read, "
+                                       "the recipe is not assembled");
+        }
         return have_file ? precompiled : std::filesystem::path{};
     }
     const auto recipe_bytes = ReadWholeFile(recipe->path);
-    if (!recipe_bytes) {
+    if (!recipe_bytes || cancelled()) {
         return have_file ? precompiled : std::filesystem::path{};
     }
+    const auto wanted_fingerprints = Nx2Recipe::ReadProgramFingerprints(*recipe_bytes);
+
+    FileSys::Nx2ShaderExtract::Progress extract_progress{};
+    // Bridge both OS stop_token and the UI Skip button into a stop_source for worker pools,
+    // and stream file scan progress when a UI callback is attached.
+    std::stop_source assemble_stop;
+    const std::stop_callback forward_stop{stop, [&assemble_stop] { assemble_stop.request_stop(); }};
+    std::jthread skip_watcher([&](std::stop_token watch_stop) {
+        std::size_t last_done = 0;
+        std::size_t last_total = 0;
+        while (!watch_stop.stop_requested() && !assemble_stop.stop_requested()) {
+            if (VideoCommon::ShaderWarm::SkipRequested()) {
+                assemble_stop.request_stop();
+                break;
+            }
+            if (progress_cb) {
+                const auto total = static_cast<std::size_t>(
+                    extract_progress.files_total.load(std::memory_order_relaxed));
+                const auto done = static_cast<std::size_t>(
+                    extract_progress.files_done.load(std::memory_order_relaxed));
+                if (total > 0 && (done != last_done || total != last_total)) {
+                    last_done = std::min(done, total);
+                    last_total = total;
+                    progress_cb(last_done, total);
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{50});
+        }
+    });
+
     LOG_INFO(Render_Vulkan,
              "Precompiled pipelines: assembling {} (game version {}) with this copy of the game "
              "on {} threads",
              Common::FS::PathToUTF8String(recipe->path), recipe->header.game_version, Threads());
-    std::vector<u8> assembled;
+    auto temporary = precompiled;
+    temporary += ".tmp";
+    // Require reasonable free space before streaming the precompiled file (Ocarina is ~1.17 GB).
+    const auto space = std::filesystem::space(title_dir, error);
+    if (!error && space.available < (u64{1536} << 20)) {
+        LOG_WARNING(Render_Vulkan,
+                    "Precompiled pipelines: only {} MB free in {}, skipping recipe assembly",
+                    space.available >> 20, Common::FS::PathToUTF8String(title_dir));
+        return have_file ? precompiled : std::filesystem::path{};
+    }
+
     Nx2Recipe::Report report;
+    u64 assembled_size = 0;
     try {
-        const auto programs = FileSys::Nx2ShaderExtract::Extract(roots, Threads(), nullptr, stop);
-        if (stop.stop_requested()) {
-            return {};
+        auto programs = FileSys::Nx2ShaderExtract::Extract(
+            roots, Threads(), &extract_progress, assemble_stop.get_token(),
+            wanted_fingerprints ? &*wanted_fingerprints : nullptr);
+        if (cancelled() || assemble_stop.stop_requested()) {
+            LOG_INFO(Render_Vulkan, "Precompiled pipelines: skipped while gathering shaders");
+            return have_file ? precompiled : std::filesystem::path{};
         }
         LOG_INFO(Render_Vulkan,
                  "Precompiled pipelines: {} shader programs found in {} files ({} MB) in {:.1f} s",
                  programs.programs.size(), programs.stats.files,
                  programs.stats.file_bytes >> 20, seconds());
-        assembled = Nx2Recipe::Assemble(*recipe_bytes, programs, cache_version, report, Threads());
+        if (!Nx2Recipe::AssembleToFile(*recipe_bytes, programs, cache_version, temporary, report,
+                                       Threads(), cancelled)) {
+            std::filesystem::remove(temporary, error);
+            if (cancelled()) {
+                LOG_INFO(Render_Vulkan, "Precompiled pipelines: skipped while assembling recipe");
+            } else {
+                LOG_ERROR(Render_Vulkan, "Precompiled pipelines: {} cannot be written",
+                          Common::FS::PathToUTF8String(temporary));
+            }
+            return have_file ? precompiled : std::filesystem::path{};
+        }
+        assembled_size = std::filesystem::file_size(temporary, error);
     } catch (const std::exception& e) {
+        std::filesystem::remove(temporary, error);
         LOG_ERROR(Render_Vulkan, "Precompiled pipelines: assembling the recipe failed: {}",
                   e.what());
         return have_file ? precompiled : std::filesystem::path{};
     }
-    if (stop.stop_requested() || assembled.empty()) {
-        return {};
+    if (cancelled() || assembled_size == 0) {
+        std::filesystem::remove(temporary, error);
+        return have_file ? precompiled : std::filesystem::path{};
     }
-    if (have_file && SameBytes(precompiled, assembled)) {
+    if (have_file && SameFileBytes(precompiled, temporary)) {
         // The same file again (the recipe was copied or moved, not changed): it is left as it
         // is, so its time and the preparation made for it stay valid.
+        std::filesystem::remove(temporary, error);
         std::ofstream note(SourcePath(precompiled), std::ios::binary | std::ios::trunc);
         note << SourceText(*recipe);
         LOG_INFO(Render_Vulkan,
                  "Precompiled pipelines: {} assembled again in {:.1f} s, the same as before: kept",
                  precompiled.filename().string(), seconds());
         return precompiled;
-    }
-    // The file is large (Ocarina of Time: 1.17 GB); a full disk must not end with half of one.
-    const auto space = std::filesystem::space(title_dir, error);
-    if (!error && space.available < assembled.size() + (u64{512} << 20)) {
-        LOG_WARNING(Render_Vulkan,
-                    "Precompiled pipelines: {} MB needed and {} MB free in {}, not written",
-                    assembled.size() >> 20, space.available >> 20,
-                    Common::FS::PathToUTF8String(title_dir));
-        return have_file ? precompiled : std::filesystem::path{};
-    }
-    auto temporary = precompiled;
-    temporary += ".tmp";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        file.write(reinterpret_cast<const char*>(assembled.data()),
-                   static_cast<std::streamsize>(assembled.size()));
-        file.close();
-        if (!file) {
-            std::filesystem::remove(temporary, error);
-            LOG_ERROR(Render_Vulkan, "Precompiled pipelines: {} cannot be written",
-                      Common::FS::PathToUTF8String(temporary));
-            return have_file ? precompiled : std::filesystem::path{};
-        }
     }
     std::filesystem::rename(temporary, precompiled, error);
     if (error) {
@@ -346,7 +423,7 @@ std::filesystem::path EnsurePrecompiledFile(u64 title_id, const std::filesystem:
              "Precompiled pipelines: assembled {} ({} MB) in {:.1f} s: {} pipelines, {} programs "
              "({} not in this copy of the game, {} not lowered), {} environments, {} render "
              "states, {} records dropped",
-             precompiled.filename().string(), assembled.size() >> 20, seconds(), report.records,
+             precompiled.filename().string(), assembled_size >> 20, seconds(), report.records,
              report.programs, report.programs_missing, report.programs_failed,
              report.environments, report.states, report.records_dropped);
     for (size_t i = 0; i < std::min<size_t>(report.errors.size(), 8); ++i) {

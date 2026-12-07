@@ -58,7 +58,7 @@ private:
     };
 
     struct Cell {
-        enum class Kind { Fps, Frame, Graph, Status, Memory };
+        enum class Kind { Fps, Frame, Graph, Shaders, Status, Memory };
         Kind kind;
         int x;
         int width;
@@ -89,6 +89,9 @@ private:
     QString m_low_text;
     QString m_upscale_text;
     QString m_frame_gen_text;
+    QString m_shader_text;
+    QString m_shader_detail;
+    bool m_shaders_active = false;
     QString m_ram_text;
     QString m_vram_text;
     double m_vram_share = 0.0;

@@ -32,7 +32,11 @@ std::filesystem::path GetAppRecipesDir() {
 
 } // namespace
 
-ShaderRecipeDialog::ShaderRecipeDialog(QWidget* parent) : QDialog(parent) {
+ShaderRecipeDialog::ShaderRecipeDialog(QWidget* parent)
+    : ShaderRecipeDialog(0, parent) {}
+
+ShaderRecipeDialog::ShaderRecipeDialog(u64 focus_title_id, QWidget* parent)
+    : QDialog(parent), initial_title_id(focus_title_id) {
     setWindowTitle(tr("Shader Recipe & Precache Manager"));
     setMinimumSize(680, 440);
 
@@ -71,6 +75,14 @@ ShaderRecipeDialog::ShaderRecipeDialog(QWidget* parent) : QDialog(parent) {
     import_btn = new QPushButton(tr("Import Recipe / Precache File..."), this);
     connect(import_btn, &QPushButton::clicked, this, &ShaderRecipeDialog::OnImportPackage);
     btn_layout->addWidget(import_btn);
+
+    precompile_btn = new QPushButton(tr("Build / Rebuild Precache..."), this);
+    connect(precompile_btn, &QPushButton::clicked, this, &ShaderRecipeDialog::OnPrecompileSelected);
+    btn_layout->addWidget(precompile_btn);
+
+    clear_cache_btn = new QPushButton(tr("Clear Shader Cache..."), this);
+    connect(clear_cache_btn, &QPushButton::clicked, this, &ShaderRecipeDialog::OnClearCacheSelected);
+    btn_layout->addWidget(clear_cache_btn);
 
     open_folder_btn = new QPushButton(tr("Open Shader Cache Folder"), this);
     connect(open_folder_btn, &QPushButton::clicked, this, &ShaderRecipeDialog::OnOpenShaderFolder);
@@ -126,9 +138,13 @@ void ShaderRecipeDialog::PopulateGames() {
                     game.recipe_path = QString::fromStdString(Common::FS::PathToUTF8String(recipe_in_recipes));
                 }
 
-                // Check for precompiled pipelines
+                // Check for precompiled pipelines and measure total cache size
                 for (const auto& sub : std::filesystem::directory_iterator(entry.path(), ec)) {
-                    if (sub.path().extension() == ".nx2prep" || sub.path().filename() == "vulkan.bin") {
+                    if (sub.is_regular_file(ec)) {
+                        game.cache_bytes += sub.file_size(ec);
+                    }
+                    if (sub.path().extension() == ".nx2prep" || sub.path().filename() == "vulkan.bin" ||
+                        sub.path().filename() == "vulkan_pipelines.bin") {
                         game.has_precompiled = true;
                         game.pipeline_count++;
                     }
@@ -143,12 +159,44 @@ void ShaderRecipeDialog::PopulateGames() {
         }
     }
 
+    if (initial_title_id != 0 &&
+        std::none_of(games.begin(), games.end(),
+                     [this](const GameEntry& g) { return g.program_id == initial_title_id; })) {
+        const auto dir_path = shader_base / fmt::format("{:016x}", initial_title_id);
+        GameEntry game;
+        game.program_id = initial_title_id;
+        game.title = QStringLiteral("%1").arg(initial_title_id, 16, 16, QLatin1Char('0')).toUpper();
+        game.shader_dir = QString::fromStdString(Common::FS::PathToUTF8String(dir_path));
+        const auto recipe_in_recipes = recipes_dir / fmt::format("{:016X}.nx2recipe", initial_title_id);
+        if (std::filesystem::exists(recipe_in_recipes, ec)) {
+            game.has_recipe = true;
+            game.recipe_path =
+                QString::fromStdString(Common::FS::PathToUTF8String(recipe_in_recipes));
+        }
+        games.push_back(game);
+        game_list->addItem(QStringLiteral("0x%1 %2")
+                               .arg(initial_title_id, 16, 16, QLatin1Char('0'))
+                               .toUpper()
+                               .arg(game.has_recipe ? tr("[Recipe Available]") : QString()));
+    }
+
     if (games.empty()) {
         details_label->setText(tr("No games found in the shader cache yet.\n"
                                   "Play a game or import a recipe to get started!"));
         export_btn->setEnabled(false);
+        precompile_btn->setEnabled(false);
+        clear_cache_btn->setEnabled(false);
     } else {
-        game_list->setCurrentRow(0);
+        int select_row = 0;
+        if (initial_title_id != 0) {
+            for (int i = 0; i < static_cast<int>(games.size()); ++i) {
+                if (games[i].program_id == initial_title_id) {
+                    select_row = i;
+                    break;
+                }
+            }
+        }
+        game_list->setCurrentRow(select_row);
     }
 }
 
@@ -161,12 +209,17 @@ void ShaderRecipeDialog::UpdateDetails() {
     if (row < 0 || row >= static_cast<int>(games.size())) {
         details_label->setText(tr("Select a game from the list to view its shader status."));
         export_btn->setEnabled(false);
+        precompile_btn->setEnabled(false);
+        clear_cache_btn->setEnabled(false);
         return;
     }
 
     const auto& game = games[row];
     export_btn->setEnabled(game.has_recipe || game.has_precompiled);
+    precompile_btn->setEnabled(game.program_id != 0);
+    clear_cache_btn->setEnabled(game.cache_bytes > 0 || game.has_precompiled);
 
+    const double mb = static_cast<double>(game.cache_bytes) / (1024.0 * 1024.0);
     QString text;
     text += tr("<b>Title ID:</b> 0x%1<br>").arg(game.program_id, 16, 16, QLatin1Char('0')).toUpper();
     text += tr("<b>Recipe:</b> %1<br>")
@@ -175,6 +228,7 @@ void ShaderRecipeDialog::UpdateDetails() {
     text += tr("<b>Precompiled Cache:</b> %1<br>")
                 .arg(game.has_precompiled ? tr("<font color='#4caf50'>Available (%1 cache files)</font>").arg(game.pipeline_count)
                                           : tr("<font color='#ffb74d'>Not yet generated</font>"));
+    text += tr("<b>Cache Size:</b> %1 MB<br>").arg(mb, 0, 'f', 1);
     text += tr("<b>Location:</b> %1<br>").arg(game.shader_dir);
 
     details_label->setText(text);
@@ -283,6 +337,48 @@ void ShaderRecipeDialog::OnImportPackage() {
 }
 
 void ShaderRecipeDialog::OnPrecompileSelected() {
-    // Refresh display
+    int row = game_list->currentRow();
+    if (row < 0 || row >= static_cast<int>(games.size())) {
+        PopulateGames();
+        return;
+    }
+    const u64 program_id = games[row].program_id;
+    emit PrecompileRequested(program_id);
+    accept();
+}
+
+void ShaderRecipeDialog::OnClearCacheSelected() {
+    int row = game_list->currentRow();
+    if (row < 0 || row >= static_cast<int>(games.size())) {
+        return;
+    }
+    const auto& game = games[row];
+    const auto answer = QMessageBox::question(
+        this, tr("Clear Shader Cache"),
+        tr("Remove compiled Vulkan/OpenGL shader caches and precompiled files for Title 0x%1?\n"
+           "(Any .nx2recipe files will be preserved.)")
+            .arg(game.program_id, 16, 16, QLatin1Char('0'))
+            .toUpper());
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
+    std::error_code ec;
+    const std::filesystem::path dir_path(game.shader_dir.toStdWString());
+    if (std::filesystem::exists(dir_path, ec)) {
+        std::vector<std::filesystem::path> to_remove;
+        for (const auto& entry : std::filesystem::directory_iterator(dir_path, ec)) {
+            if (!entry.is_regular_file(ec)) {
+                continue;
+            }
+            const auto ext = entry.path().extension();
+            if (ext != ".nx2recipe") {
+                to_remove.push_back(entry.path());
+            }
+        }
+        for (const auto& p : to_remove) {
+            std::filesystem::remove(p, ec);
+        }
+    }
+    emit CacheCleared(game.program_id);
     PopulateGames();
 }

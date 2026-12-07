@@ -17,13 +17,19 @@ class ShaderRecipeDialog : public QDialog {
 
 public:
     explicit ShaderRecipeDialog(QWidget* parent = nullptr);
+    explicit ShaderRecipeDialog(u64 focus_title_id, QWidget* parent = nullptr);
     ~ShaderRecipeDialog() override;
+
+signals:
+    void PrecompileRequested(u64 program_id);
+    void CacheCleared(u64 program_id);
 
 private slots:
     void OnGameSelectionChanged();
     void OnImportPackage();
     void OnExportPackage();
     void OnPrecompileSelected();
+    void OnClearCacheSelected();
     void OnOpenShaderFolder();
 
 private:
@@ -35,6 +41,7 @@ private:
     QPushButton* import_btn{nullptr};
     QPushButton* export_btn{nullptr};
     QPushButton* precompile_btn{nullptr};
+    QPushButton* clear_cache_btn{nullptr};
     QPushButton* open_folder_btn{nullptr};
 
     struct GameEntry {
@@ -45,6 +52,8 @@ private:
         QString recipe_path;
         QString shader_dir;
         u64 pipeline_count{0};
+        u64 cache_bytes{0};
     };
+    u64 initial_title_id{0};
     std::vector<GameEntry> games;
 };

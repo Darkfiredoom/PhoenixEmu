@@ -11,6 +11,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/zstd_compression.h"
+#include "core/file_sys/nx2_shader_extract.h"
+#include "core/file_sys/vfs/vfs_vector.h"
 #include "shader_recompiler/exception.h"
 #include "video_core/nx2_precompile.h"
 #include "video_core/nx2_recipe.h"
@@ -278,4 +280,99 @@ TEST_CASE("ShaderPrecache: v54 recipe upgrades cleanly to pipeline cache v55", "
     u32 out_version = 0;
     std::memcpy(&out_version, precompiled.data() + 8, sizeof(u32));
     REQUIRE(out_version == 55);
+}
+
+TEST_CASE("ShaderPrecache: ReadProgramFingerprints, AssembleToFile, and skip state",
+          "[video_core]") {
+    std::vector<u8> body;
+    auto put = [&](const auto& v) {
+        const auto* p = reinterpret_cast<const u8*>(&v);
+        body.insert(body.end(), p, p + sizeof(v));
+    };
+    put(u32{1});                     // Format
+    put(u64{0x0400486024DEC000ULL}); // Title ID
+    put(u32{0});                     // game_version
+    put(u32{55});                    // cache_version
+    put(u32{2});                     // program_count
+    put(u64{0x1122334455667788ULL}); // program 0 fingerprint
+    put(u8{0});                      // Vertex
+    put(u8{0});
+    put(u8{0});
+    put(u8{0});
+    put(u64{0xAABBCCDDEEFF0011ULL}); // program 1 fingerprint
+    put(u8{4});                      // Fragment
+    put(u8{0});
+    put(u8{0});
+    put(u8{0});
+    put(u32{0}); // fact_count
+    put(u32{0}); // state_count
+    put(u32{0}); // record_count
+
+    const auto compressed = Common::Compression::CompressDataZSTD(body.data(), body.size(), 3);
+    std::vector<u8> recipe;
+    constexpr std::string_view magic{"NX2RCP01"};
+    recipe.insert(recipe.end(), magic.begin(), magic.end());
+    const u32 uncompressed_size = static_cast<u32>(body.size());
+    const auto* sp = reinterpret_cast<const u8*>(&uncompressed_size);
+    recipe.insert(recipe.end(), sp, sp + sizeof(u32));
+    recipe.insert(recipe.end(), 4, u8{0});
+    recipe.insert(recipe.end(), compressed.begin(), compressed.end());
+
+    const auto fingerprints = VideoCommon::Nx2Recipe::ReadProgramFingerprints(recipe);
+    REQUIRE(fingerprints.has_value());
+    REQUIRE(fingerprints->size() == 2);
+    REQUIRE(fingerprints->contains(0x1122334455667788ULL));
+    REQUIRE(fingerprints->contains(0xAABBCCDDEEFF0011ULL));
+    REQUIRE_FALSE(VideoCommon::Nx2Recipe::ReadProgramFingerprints(std::span<const u8>{recipe}.first(8))
+                      .has_value());
+
+    TempDir dir;
+    WriteBytes(dir.path / "oot.nx2recipe",
+               std::string_view{reinterpret_cast<const char*>(recipe.data()), recipe.size()});
+    REQUIRE(VideoCommon::Nx2Precompile::NeedsAssembly(0x0400486024DEC000ULL, dir.path, 55));
+
+    FileSys::Nx2ShaderExtract::Result extracted{};
+    VideoCommon::Nx2Recipe::Report report_mem{};
+    const auto expected_bytes = VideoCommon::Nx2Recipe::Assemble(recipe, extracted, 55, report_mem, 1);
+    REQUIRE(expected_bytes.size() >= 24);
+
+    const auto streamed_path = dir.path / "streamed.nx2prep";
+    VideoCommon::Nx2Recipe::Report report_file{};
+    REQUIRE(VideoCommon::Nx2Recipe::AssembleToFile(recipe, extracted, 55, streamed_path, report_file,
+                                                   1));
+    std::ifstream in(streamed_path, std::ios::binary | std::ios::ate);
+    REQUIRE(in.is_open());
+    const auto file_size = static_cast<size_t>(in.tellg());
+    in.seekg(0);
+    std::vector<u8> streamed_bytes(file_size);
+    in.read(reinterpret_cast<char*>(streamed_bytes.data()), static_cast<std::streamsize>(file_size));
+    REQUIRE(streamed_bytes == expected_bytes);
+
+    const auto canceled_path = dir.path / "canceled.nx2prep";
+    VideoCommon::Nx2Recipe::Report report_cancel{};
+    REQUIRE_FALSE(VideoCommon::Nx2Recipe::AssembleToFile(
+        recipe, extracted, 55, canceled_path, report_cancel, 1, [] { return true; }));
+    REQUIRE_FALSE(std::filesystem::exists(canceled_path));
+
+    // Empty filter set stops extraction immediately without reading non-shader media files.
+    auto dummy_audio = std::make_shared<FileSys::VectorVfsFile>(
+        std::vector<u8>(64, u8{0xAA}), "bgm_stream.wem");
+    auto root = std::make_shared<FileSys::VectorVfsDirectory>(
+        std::vector<FileSys::VirtualFile>{dummy_audio}, std::vector<FileSys::VirtualDir>{},
+        "romfs");
+    std::vector<FileSys::VirtualDir> roots{root};
+    std::unordered_set<u64> non_matching_filter{0x1122334455667788ULL};
+    const auto skipped_extract =
+        FileSys::Nx2ShaderExtract::Extract(roots, 1, nullptr, {}, &non_matching_filter);
+    REQUIRE(skipped_extract.programs.empty());
+    REQUIRE(skipped_extract.stats.file_bytes == 0);
+
+    // Non-clearing SkipRequested() stays true until TakeSkipWarm() consumes it.
+    std::ignore = ShaderWarm::TakeSkipWarm();
+    REQUIRE_FALSE(ShaderWarm::SkipRequested());
+    ShaderWarm::RequestSkipWarm();
+    REQUIRE(ShaderWarm::SkipRequested());
+    REQUIRE(ShaderWarm::SkipRequested());
+    REQUIRE(ShaderWarm::TakeSkipWarm());
+    REQUIRE_FALSE(ShaderWarm::SkipRequested());
 }

@@ -5,11 +5,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include "audio_core/sink/sink.h"
@@ -100,7 +102,14 @@ public:
         try {
             Settings::values.volume.SetValue(100);
             Settings::values.audio_muted.SetValue(false);
-            system.Initialize();
+            bool initialized = system.Initialize();
+            for (int attempt = 0; !initialized && attempt < 4; ++attempt) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{50});
+                initialized = system.Initialize();
+            }
+            if (!initialized) {
+                throw std::runtime_error("Cannot initialize sysmix test system");
+            }
             dummy_thread.emplace(system.Kernel());
             if (Kernel::KThread::InitializeDummyThread(system, &*dummy_thread, nullptr).IsFailure()) {
                 throw std::runtime_error("Cannot initialize sysmix test thread");

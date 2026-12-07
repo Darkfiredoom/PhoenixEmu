@@ -352,17 +352,37 @@ LoadingScreen::LoadingScreen(QWidget* parent)
             Qt::QueuedConnection);
 
     // Shown while shaders are precached: starts the game without waiting for the rest.
+    // Cancel stops booting and returns to the game list cleanly.
+    auto* button_row = new QHBoxLayout();
+    button_row->setSpacing(12);
+    button_row->addStretch(1);
+
     skip_button = new QPushButton(tr("Skip"), this);
     skip_button->setStyleSheet(PhoenixTheme::Transform(QString::fromUtf8(SKIP_BUTTON_STYLE)));
     skip_button->setToolTip(tr("Start the game now. The shaders not built yet are built the next "
                                "time the game starts, or while you play when the game needs "
                                "them."));
     skip_button->hide();
-    ui->verticalLayout->insertWidget(2, skip_button, 0, Qt::AlignHCenter | Qt::AlignTop);
     connect(skip_button, &QPushButton::clicked, this, [this] {
         VideoCommon::ShaderWarm::RequestSkipWarm();
         skip_button->setEnabled(false);
     });
+    button_row->addWidget(skip_button);
+
+    cancel_button = new QPushButton(tr("Cancel"), this);
+    cancel_button->setStyleSheet(PhoenixTheme::Transform(QString::fromUtf8(SKIP_BUTTON_STYLE)));
+    cancel_button->setToolTip(tr("Cancel loading and return to the game list."));
+    cancel_button->hide();
+    connect(cancel_button, &QPushButton::clicked, this, [this] {
+        cancel_button->setEnabled(false);
+        if (skip_button != nullptr) {
+            skip_button->setEnabled(false);
+        }
+        emit CancelRequested();
+    });
+    button_row->addWidget(cancel_button);
+    button_row->addStretch(1);
+    ui->verticalLayout->insertLayout(2, button_row, 0);
     qRegisterMetaType<VideoCore::LoadCallbackStage>();
 
     stage_translations = {
@@ -423,13 +443,16 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
                                    std::size_t total) {
     using namespace std::chrono;
     const auto now = steady_clock::now();
+    const bool stage_changed = stage != previous_stage;
     // reset the timer if the stage changes
-    if (stage != previous_stage) {
+    if (stage_changed) {
         // The fire bar shows from the first stage on; the old bar stays hidden.
         flame_progress->setVisible(true);
         skip_button->setVisible(stage == VideoCore::LoadCallbackStage::Build ||
                                 stage == VideoCore::LoadCallbackStage::Warm);
         skip_button->setEnabled(true);
+        cancel_button->setVisible(stage != VideoCore::LoadCallbackStage::Complete);
+        cancel_button->setEnabled(true);
         previous_stage = stage;
         // reset back to fast shader compiling since the stage changed
         slow_shader_compile_start = false;
@@ -438,6 +461,7 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
     if (total != previous_total) {
         ui->progress_bar->setMaximum(static_cast<int>(total));
         previous_total = total;
+        slow_shader_compile_start = false;
     }
     // Reset the progress bar ranges if compilation is done
     if (stage == VideoCore::LoadCallbackStage::Complete) {
@@ -446,7 +470,7 @@ void LoadingScreen::OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size
 
     // Throttle high-frequency UI updates during heavy shader loading to save CPU cycles
     const bool is_ending = stage == VideoCore::LoadCallbackStage::Complete || value >= total;
-    if (!is_ending && stage == previous_stage && now - previous_time < milliseconds{33}) {
+    if (!is_ending && !stage_changed && now - previous_time < milliseconds{33}) {
         return;
     }
 

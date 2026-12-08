@@ -10,6 +10,8 @@
 
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#include <exception>
+#include <atomic>
 
 #include "core/core.h"
 #include "core/hle/kernel/k_client_port.h"
@@ -107,14 +109,16 @@ ServerManager::~ServerManager() {
 
     // Wait for processing to stop. A request that never returns hangs the stop here: name it
     // after a moment, so the log says which service to look at.
-    if (!m_stopped.WaitFor(std::chrono::seconds(2))) {
-        const u32 command = m_busy_command.load(std::memory_order_relaxed);
-        LOG_WARNING(Service,
-                    "Shutdown: {} has not stopped after 2 s; {} (still waiting)",
-                    m_service_names.empty() ? std::string{"a service"} : m_service_names,
-                    command == ~0U ? std::string{"no request in progress"}
-                                   : fmt::format("stuck in command {}", command));
-        m_stopped.Wait();
+    if (m_loop_entered || std::uncaught_exceptions() == 0) {
+        if (!m_stopped.WaitFor(std::chrono::seconds(2))) {
+            const u32 command = m_busy_command.load(std::memory_order_relaxed);
+            LOG_WARNING(Service,
+                        "Shutdown: {} has not stopped after 2 s; {} (still waiting)",
+                        m_service_names.empty() ? std::string{"a service"} : m_service_names,
+                        command == ~0U ? std::string{"no request in progress"}
+                                       : fmt::format("stuck in command {}", command));
+            m_stopped.Wait();
+        }
     }
     m_threads.clear();
 
@@ -146,6 +150,9 @@ ServerManager::~ServerManager() {
 
 void ServerManager::RunServer(std::unique_ptr<ServerManager>&& server_manager) {
     server_manager->m_system.RunServer(std::move(server_manager));
+    if (server_manager) {
+        server_manager->SkipLoop();
+    }
 }
 
 Result ServerManager::RegisterSession(Kernel::KServerSession* server_session,
@@ -279,6 +286,7 @@ void ServerManager::StartAdditionalHostThreads(const char* name, size_t num_thre
 }
 
 Result ServerManager::LoopProcess() {
+    m_loop_entered = true;
     SCOPE_EXIT {
         // Join the additional host threads before returning, so the state the caller keeps on its
         // stack for the services (AM's WindowSystem) outlives any request they are still handling.
@@ -287,6 +295,13 @@ Result ServerManager::LoopProcess() {
     };
 
     R_RETURN(this->LoopProcessImpl());
+}
+
+void ServerManager::SkipLoop() {
+    m_stop_source.request_stop();
+    m_wakeup_event->Signal(m_system.Kernel());
+    m_threads.clear();
+    m_stopped.Set();
 }
 
 void ServerManager::LinkToDeferredList(MultiWaitHolder* holder) {

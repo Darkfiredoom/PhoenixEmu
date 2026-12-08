@@ -80,6 +80,14 @@ public:
         return offset;
     }
 
+    void ReplaceTick(u64 from, u64 to) noexcept {
+        for (u64& sync_tick : sync_ticks) {
+            if (sync_tick == from) {
+                sync_tick = to;
+            }
+        }
+    }
+
 private:
     [[nodiscard]] size_t Region(size_t iter) const noexcept {
         return iter / region_size;

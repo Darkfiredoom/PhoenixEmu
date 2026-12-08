@@ -354,7 +354,7 @@ void FrameGen::Pause() {
     generated = false;
 }
 
-size_t FrameGen::WantedGenerations(size_t capacity) {
+size_t FrameGen::WantedGenerations(size_t capacity, size_t free_frames) {
     if (unavailable) {
         plan = {};
         return 0;
@@ -364,7 +364,9 @@ size_t FrameGen::WantedGenerations(size_t capacity) {
         // AMD FSR picked: like AMD's own runtime, one generated frame for every game frame (the
         // FPS target is for the other types; the frame pacing setting still limits the game).
         pacer.Reset();
-        plan = {.generations = (std::min<size_t>)(capacity, 1), .warm = capacity > 0};
+        const size_t planned = (std::min<size_t>)(capacity, 1);
+        plan = {.generations = GenerationsWithoutWaiting(planned, free_frames),
+                .warm = capacity > 0};
         return plan.generations;
     }
     plan = pacer.Plan(capacity);
@@ -372,6 +374,7 @@ size_t FrameGen::WantedGenerations(size_t capacity) {
         // AMD's frame generation makes one frame per game frame.
         plan.generations = (std::min<size_t>)(plan.generations, 1);
     }
+    plan.generations = GenerationsWithoutWaiting(plan.generations, free_frames);
     return plan.generations;
 }
 

@@ -166,7 +166,7 @@ TEST_CASE("Yoshi 3D surface coordinates stay outside lowering scratch registers"
     CHECK(((plain.instructions.front() >> 8) & 0xff) == 243);
     const auto plain_overlap = LowerToMaxwell(std::array{reduction(244), Exit});
     REQUIRE_FALSE(plain_overlap);
-    CHECK(plain_overlap.error == "native surface reduction mode");
+    CHECK(plain_overlap.error == "native register span reaches reserved registers");
 
     const auto uniform = LowerToMaxwell(std::array{uniform_marker, reduction(213), Exit});
     INFO(uniform.error);
@@ -175,7 +175,7 @@ TEST_CASE("Yoshi 3D surface coordinates stay outside lowering scratch registers"
     const auto uniform_overlap =
         LowerToMaxwell(std::array{uniform_marker, reduction(214), Exit});
     REQUIRE_FALSE(uniform_overlap);
-    CHECK(uniform_overlap.error == "native surface reduction mode");
+    CHECK(uniform_overlap.error == "native register span reaches reserved registers");
 }
 
 TEST_CASE("Yoshi 3D surface register shadows include the depth coordinate",

@@ -27,12 +27,12 @@ inline constexpr u32 OpenGLPipelineCacheVersion = 49;
 // fail one by one and their pipelines are built when the game uses them; a new version would
 // throw every record away instead. CompatibleVulkanPipelineCacheVersions lists the older versions
 // with this version's record layout.
-inline constexpr u32 VulkanPipelineCacheVersion = 55;
+inline constexpr u32 VulkanPipelineCacheVersion = 56;
 
 /// Older Vulkan cache versions with this version's record layout, newest first. A build that
 /// finds no cache of its own version starts from the newest of these on disk, so an update keeps
 /// the pipelines the game has already shown.
-inline constexpr std::array<u32, 0> CompatibleVulkanPipelineCacheVersions{};
+inline constexpr std::array<u32, 1> CompatibleVulkanPipelineCacheVersions{55};
 
 /// Header magic of the guest environment caches and of the Vulkan driver pipeline cache.
 inline constexpr std::array<char, 8> PipelineCacheMagic{'y', 'u', 'z', 'u', 'c', 'a', 'c', 'h'};
@@ -54,7 +54,7 @@ static_assert(IsOlderVersionList(CompatibleVulkanPipelineCacheVersions,
                                  VulkanPipelineCacheVersion));
 // A version with another record layout must not start from these: their files would be read as
 // its own. Check the list whenever the version changes, then update this.
-static_assert(VulkanPipelineCacheVersion == 55,
+static_assert(VulkanPipelineCacheVersion == 56,
               "Check CompatibleVulkanPipelineCacheVersions against the new version");
 
 // Official Eglantine (cache version 18 at c0cb3325) and this fork (a different version) both

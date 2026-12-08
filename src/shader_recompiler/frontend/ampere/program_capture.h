@@ -74,7 +74,7 @@ public:
         const bool unconditional_exit = opcode == 0x94d && unconditional &&
                                         instruction.Bits(87, 4) == 7 && !instruction.Bits(84, 2);
         exit_seen |= unconditional_exit;
-        if (opcode == 0x94d && unconditional && index == exit_handler_end)
+        if (opcode == 0x94d && unconditional && exit_handler_end != 0 && index == exit_handler_end)
             return Result::Complete;
         if (opcode == 0x949 || opcode == 0x958) computed_branch = true;
         if (computed_branch) return Result::Continue;

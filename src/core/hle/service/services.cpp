@@ -72,8 +72,17 @@
 namespace Service {
 
 Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system,
-                   std::stop_token token) {
-    auto& kernel = system.Kernel();
+                   std::stop_token token)
+    : kernel{system.Kernel()}, service_manager{sm} {
+    const auto run_on_host_core = [this](std::string name, std::function<void()> service) {
+        host_threads.push_back(kernel.RunOnHostCoreProcess(
+            std::string{name}, [body = std::move(service)] {
+                try {
+                    body();
+                } catch (const SM::ServiceManagerClosed&) {
+                }
+            }));
+    };
 
     system.GetFileSystemController().CreateFactories(*system.GetFilesystem(), false);
 
@@ -95,8 +104,8 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
         {"nvservices", &Nvidia::LoopProcess},
         {"bsdsocket",  &Sockets::LoopProcess},
     })
-        kernel.RunOnHostCoreProcess(std::string(e.first), [&system, f = e.second] { f(system); }).detach();
-    kernel.RunOnHostCoreProcess("vi",         [&, token] { VI::LoopProcess(system, token); }).detach();
+        run_on_host_core(std::string(e.first), [&system, f = e.second] { f(system); });
+    run_on_host_core("vi", [&, token] { VI::LoopProcess(system, token); });
     // Avoid cold clones of lambdas -- succintly
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
         {"sm",         &SM::LoopProcess},
@@ -155,6 +164,12 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
         {"gpio",        &GPIO::LoopProcess},
     })
         kernel.RunOnGuestCoreProcess(std::string(e.first), [&system, f = e.second] { f(system); });
+}
+
+Services::~Services() {
+    service_manager->Close();
+    kernel.CloseServices();
+    host_threads.clear();
 }
 
 } // namespace Service

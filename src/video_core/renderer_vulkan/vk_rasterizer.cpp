@@ -2350,6 +2350,10 @@ void RasterizerVulkan::DrawTexture() {
     const auto& sampler = texture_cache.GetSampler(draw_texture_state.src_sampler, false);
     const auto& texture = texture_cache.GetImageView(draw_texture_state.src_texture);
     const auto* framebuffer = texture_cache.GetFramebuffer();
+    if (framebuffer == nullptr) {
+        LOG_WARNING(Render_Vulkan, "DrawTexture skipped: no render target");
+        return;
+    }
     if (frame_dump.Capturing() || flash_watch.WatchesPasses()) {
         FrameDumpPass(framebuffer);
     }
@@ -5382,8 +5386,8 @@ void RasterizerVulkan::TickFrame() {
     draw_counter = 0;
     pending_native_work = false;
     pipeline_cache.TickFrame();
-    guest_descriptor_queue.TickFrame();
-    compute_pass_descriptor_queue.TickFrame();
+    guest_descriptor_queue.TickFrame(scheduler);
+    compute_pass_descriptor_queue.TickFrame(scheduler);
     descriptor_buffer_ring.TickFrame();
     fence_manager.TickFrame();
     staging_pool.TickFrame();

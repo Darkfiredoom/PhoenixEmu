@@ -4,11 +4,12 @@
 #include "symlink.h"
 
 #ifdef _WIN32
+#include <array>
+#include <cstring>
 #include <fmt/format.h>
 #include <windows.h>
+#include <winioctl.h>
 #endif
-
-#include <boost/filesystem.hpp>
 
 namespace fs = std::filesystem;
 
@@ -48,9 +49,54 @@ bool CreateSymlink(fs::path from, fs::path to)
     return !ec;
 }
 
-bool IsSymlink(const fs::path &path)
+bool IsSymlink(const fs::path &path, std::error_code &ec)
 {
-    return boost::filesystem::is_symlink(boost::filesystem::path{path});
+#ifdef _WIN32
+    ec.clear();
+    const HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING,
+                                      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                      nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+            ec.assign(static_cast<int>(error), std::system_category());
+        }
+        return false;
+    }
+    FILE_ATTRIBUTE_TAG_INFO info{};
+    bool queried = GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info, sizeof(info));
+    DWORD error = GetLastError();
+    if (!queried && (error == ERROR_INVALID_PARAMETER || error == ERROR_NOT_SUPPORTED)) {
+        BY_HANDLE_FILE_INFORMATION legacy_info{};
+        queried = GetFileInformationByHandle(handle, &legacy_info);
+        error = GetLastError();
+        info.FileAttributes = legacy_info.dwFileAttributes;
+        if (queried && (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            std::array<BYTE, MAXIMUM_REPARSE_DATA_BUFFER_SIZE> reparse_data{};
+            DWORD returned = 0;
+            queried = DeviceIoControl(handle, FSCTL_GET_REPARSE_POINT, nullptr, 0, reparse_data.data(),
+                                      static_cast<DWORD>(reparse_data.size()), &returned, nullptr);
+            error = GetLastError();
+            std::memcpy(&info.ReparseTag, reparse_data.data(), sizeof(info.ReparseTag));
+        }
+    }
+    CloseHandle(handle);
+    if (!queried) {
+        ec.assign(static_cast<int>(error), std::system_category());
+        return false;
+    }
+    return (info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 &&
+           (info.ReparseTag == IO_REPARSE_TAG_SYMLINK ||
+            info.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT);
+#else
+    const fs::file_status status = fs::symlink_status(path, ec);
+    if (status.type() == fs::file_type::not_found) {
+        ec.clear();
+    }
+    return fs::is_symlink(status);
+#endif
 }
 
 } // namespace Common::FS

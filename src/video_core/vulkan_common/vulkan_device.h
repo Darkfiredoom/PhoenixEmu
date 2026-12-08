@@ -89,6 +89,7 @@ VK_DEFINE_HANDLE(VmaPool)
     FEATURE(EXT, ShaderFloat8, SHADER_FLOAT8, shader_float8)                                       \
     FEATURE(EXT, Robustness2, ROBUSTNESS_2, robustness2)                                           \
     FEATURE(EXT, ShaderAtomicFloat, SHADER_ATOMIC_FLOAT, shader_atomic_float)                      \
+    FEATURE(EXT, TexelBufferAlignment, TEXEL_BUFFER_ALIGNMENT, texel_buffer_alignment)             \
     FEATURE(EXT, TransformFeedback, TRANSFORM_FEEDBACK, transform_feedback)                        \
     FEATURE(EXT, VertexInputDynamicState, VERTEX_INPUT_DYNAMIC_STATE, vertex_input_dynamic_state)  \
     FEATURE(KHR, CooperativeMatrix, COOPERATIVE_MATRIX, cooperative_matrix)                        \
@@ -275,6 +276,12 @@ public:
 
     /// Reports a device loss.
     void ReportLoss(std::source_location location = std::source_location::current()) const;
+
+    u32 GetMaxTexelBufferElements() const {
+        return properties.properties.limits.maxTexelBufferElements;
+    }
+
+    VkDeviceSize GetTexelBufferOffsetAlignment(VkDeviceSize texel_alignment) const;
 
     /// Logs what VK_EXT_device_fault reports about a device loss.
     void ReportDeviceFault() const;
@@ -1520,6 +1527,7 @@ private:
         VkPhysicalDeviceCooperativeMatrixPropertiesKHR cooperative_matrix{};
         VkPhysicalDeviceShaderIntegerDotProductProperties integer_dot_product{};
         VkPhysicalDeviceMeshShaderPropertiesEXT mesh_shader{};
+        VkPhysicalDeviceTexelBufferAlignmentProperties texel_buffer_alignment{};
 
         VkPhysicalDeviceProperties properties{};
     };
@@ -1591,5 +1599,22 @@ private:
     /// Nsight Aftermath GPU crash tracker
     std::unique_ptr<NsightAftermathTracker> nsight_aftermath_tracker;
 };
+
+struct PhysicalDeviceSummary {
+    std::string name;
+    VkPhysicalDeviceType type{};
+    u64 local_memory{};
+};
+
+struct PhysicalDevicePick {
+    size_t index{};
+    std::string_view reason;
+};
+
+std::vector<PhysicalDeviceSummary> SummarizePhysicalDevices(
+    const vk::InstanceDispatch& dld, std::span<const VkPhysicalDevice> devices);
+
+PhysicalDevicePick PickPhysicalDevice(std::span<const PhysicalDeviceSummary> devices,
+                                      u32 saved_index, std::string_view saved_name);
 
 } // namespace Vulkan

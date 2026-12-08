@@ -79,6 +79,7 @@ void UtilShaders::ASTCDecode(Image& image, const StagingBufferMap& map,
     glFlushMappedNamedBufferRange(map.buffer, map.offset, image.guest_size_bytes);
     glUniform2ui(1, tile_size.width, tile_size.height);
     glUniform1ui(8, VideoCore::Surface::IsPixelFormatSRGB(image.info.format));
+    glUniform2ui(9, 0, 0);
 
     // Ensure buffer data is valid before dispatching
     glFlush();

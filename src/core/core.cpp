@@ -282,13 +282,16 @@ struct System::Impl {
 
     std::unique_lock<std::mutex> StallApplication() {
         std::unique_lock<std::mutex> lk(suspend_guard);
+        if (stop_event.stop_requested()) {
+            return lk;
+        }
         kernel.SuspendEmulation(true);
         core_timing.SyncPause(true);
         return lk;
     }
 
     void UnstallApplication() {
-        if (!IsPaused()) {
+        if (Core::ResumesAfterStall(IsPaused(), stop_event.stop_requested())) {
             core_timing.SyncPause(false);
             kernel.SuspendEmulation(false);
         }
@@ -551,6 +554,7 @@ struct System::Impl {
         // Reset per-game flags
         Settings::values.use_squashed_iterated_blend = false;
 
+        kernel.RequestSuspendEmulation();
         is_powered_on = false;
         exit_locked = false;
         exit_requested = false;
@@ -560,17 +564,22 @@ struct System::Impl {
             gpu_core->NotifyShutdown();
 
         stop_event.request_stop();
+        {
+            std::scoped_lock lk{suspend_guard};
+        }
         step("pausing timing");
         core_timing.SyncPause(false);
         Network::CancelPendingSocketOperations();
         step("suspending the guest");
         kernel.SuspendEmulation(true);
         step("closing services");
-        kernel.CloseServices();
+        if (host1x_core) {
+            host1x_core->StopDevices();
+        }
+        services.reset();
+        applet_manager.DropPendingProcess();
         step("stopping the CPU cores");
         kernel.ShutdownCores();
-        step("releasing services");
-        services.reset();
         service_manager.reset();
         fs_controller.Reset();
         cheat_engine.reset();
@@ -764,6 +773,10 @@ std::unique_lock<std::mutex> System::StallApplication() {
 
 void System::UnstallApplication() {
     impl->UnstallApplication();
+}
+
+std::stop_token System::StopToken() const {
+    return impl->stop_event.get_token();
 }
 
 void System::SetNVDECActive(bool is_nvdec_active) {

@@ -49,8 +49,7 @@ inline void SetPokopiaRecommendedSettings(Values& settings, bool global) {
     session(settings.preload_shaders_on_boot, true);
     session(settings.astc_recompression, AstcRecompression::Bc3);
     session(settings.vram_usage_mode, VramUsageMode::Auto);
-    session(settings.use_reactive_flushing, false);
-    session(settings.vsync_mode, VSyncMode::FifoRelaxed);
+    session(settings.use_reactive_flushing, true);
     session(settings.native_async_draws, NativeAsyncDraws::Transient);
     session(settings.native_pipeline_wait_ms, u32{4});
     session(settings.use_disk_shader_cache, true);
@@ -112,6 +111,7 @@ inline void SetYoshiRecommendedSettings(Values& settings, bool global) {
     session(settings.use_asynchronous_shaders, true);
     session(settings.astc_recompression, AstcRecompression::Bc3);
     session(settings.vram_usage_mode, VramUsageMode::Auto);
+    session(settings.use_reactive_flushing, true);
     session(settings.use_docked_mode, ConsoleMode::Docked);
     session(settings.scaling_filter, ScalingFilter::ScaleForce);
     session(settings.anti_aliasing, AntiAliasing::None);

@@ -872,13 +872,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
         QMessageBox::warning(this, tr("Broken Vulkan Installation Detected"),
                              tr("Vulkan initialization failed during boot."));
-#ifdef HAS_OPENGL
-        Settings::values.renderer_backend = Settings::RendererBackend::OpenGL_GLSL;
-#else
-        Settings::values.renderer_backend = Settings::RendererBackend::Null;
-#endif
 
-        UpdateAPIText();
         renderer_status_button->setDisabled(true);
         renderer_status_button->setChecked(false);
     } else {
@@ -3157,6 +3151,17 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
     if (QtCommon::emu_thread != nullptr)
         ShutdownGame();
 
+    if (UISettings::values.has_broken_vulkan &&
+        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan) {
+        LOG_CRITICAL(Frontend, "Refusing a Vulkan game start: Vulkan failed the startup probe");
+        QMessageBox::critical(this, tr("Vulkan is not available"),
+                              tr("Vulkan failed to initialize when PhoenixEmu started, so games "
+                                 "cannot run with Vulkan. Update or repair the GPU driver and "
+                                 "restart PhoenixEmu, or choose another backend under "
+                                 "Configure > Graphics."));
+        return false;
+    }
+
     if (!render_window->InitRenderTarget())
         return false;
 
@@ -4784,7 +4789,11 @@ void MainWindow::OnLinkToRyujinx(const u64& program_id) {
     // CheckUnlink basically just checks to see if one or both are linked, and prompts the user to
     // unlink if this is the case.
     // If it returns false, neither dir is linked so it's fine to continue
-    if (!QtCommon::FS::CheckUnlink(eden_dir, ryu_dir)) {
+    const std::optional<bool> linked = QtCommon::FS::CheckUnlink(eden_dir, ryu_dir);
+    if (!linked) {
+        return;
+    }
+    if (!*linked) {
         RyujinxDialog dialog(eden_dir, ryu_dir, this);
         if (dialog.exec() == QDialog::Accepted) {
             UISettings::values.ryujinx_link_paths.insert(
@@ -7251,6 +7260,39 @@ void MainWindow::LaunchCustomHomeMenu() {
 void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
                                       std::optional<Service::NFP::CabinetMode> cabinet_mode) {
     auto const program_id = Service::AM::AppletProgramId(raw_program_id);
+    if (program_id == Service::AM::AppletProgramId::QLaunch) {
+        switch (FirmwareManager::FindHomeMenu(*QtCommon::system.get())) {
+        case FirmwareManager::HomeMenu::Switch2:
+        case FirmwareManager::HomeMenu::Switch1:
+            break;
+        case FirmwareManager::HomeMenu::Switch2Format:
+            QMessageBox::warning(
+                this, tr("Switch 2 firmware not supported yet"),
+                tr("The installed firmware uses the Switch 2 format (NHR0). PhoenixEmu cannot read "
+                   "it yet, with or without decryption keys, so the Switch 2 Home Menu cannot "
+                   "start. The Switch 1 Home Menu runs with Switch 1 firmware: install its "
+                   "prod.keys with Tools > Install Decryption Keys, then the firmware with "
+                   "Tools > Install Firmware."));
+            return;
+        case FirmwareManager::HomeMenu::Unreadable:
+            QMessageBox::warning(
+                this, tr("Firmware cannot be read"),
+                tr("PhoenixEmu cannot read a Home Menu from the installed firmware files. Either "
+                   "the decryption keys are missing or do not match the firmware, or the firmware "
+                   "is incomplete. Install the prod.keys from the console the firmware came from "
+                   "with Tools > Install Decryption Keys, then install the firmware again with "
+                   "Tools > Install Firmware."));
+            return;
+        case FirmwareManager::HomeMenu::Missing:
+            QMessageBox::warning(
+                this, tr("No firmware available"),
+                tr("No firmware is installed. Switch 2 firmware (NHR0) is not supported yet, with "
+                   "or without keys. The Switch 1 Home Menu runs with Switch 1 firmware: install "
+                   "its prod.keys with Tools > Install Decryption Keys, then the firmware with "
+                   "Tools > Install Firmware."));
+            return;
+        }
+    }
     auto result = FirmwareManager::VerifyFirmware(*QtCommon::system.get());
     using namespace QtCommon::StringLookup;
     switch (result) {

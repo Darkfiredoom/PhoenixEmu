@@ -106,6 +106,7 @@ public:
     /// Highest version among Update packages, if any.
     std::optional<std::size_t> FindBestUpdatePackage(
         std::optional<u64> title_id = std::nullopt) const;
+    std::optional<std::size_t> FindUpgradePack(u64 program_id) const;
 
     /// Opens a member file by node index; raw extents are zero-copy views into
     /// the container, zstd extents are decompressed only as far as reads reach,
@@ -157,6 +158,7 @@ private:
     std::optional<std::size_t> FindStandIn(std::size_t damaged,
                                            std::span<const std::size_t> siblings) const;
     VirtualDir BuildPackageDir(u32 dir_index, bool serve_stand_ins);
+    bool HasUpgradePackMarker(u32 dir_index) const;
     std::vector<u8> ReadExtentRaw(const FileNode& node) const;
 
     VirtualFile file;

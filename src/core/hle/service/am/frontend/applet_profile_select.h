@@ -6,6 +6,9 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstring>
+#include <span>
 #include <vector>
 
 #include "common/common_funcs.h"
@@ -113,6 +116,17 @@ struct UiReturnArg {
     Common::UUID uuid_selected;
 };
 static_assert(sizeof(UiReturnArg) == 0x18, "UiReturnArg has incorrect size.");
+
+template <typename Settings>
+Settings ReadUiSettings(std::span<const u8> storage) {
+    Settings settings{};
+    const std::size_t copied =
+        storage.size() < sizeof(Settings) ? storage.size() : sizeof(Settings);
+    if (copied > 0) {
+        std::memcpy(&settings, storage.data(), copied);
+    }
+    return settings;
+}
 
 class ProfileSelect final : public FrontendApplet {
 public:

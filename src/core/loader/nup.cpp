@@ -499,7 +499,12 @@ ResultStatus AppLoader_NUP::ReadRomFS(FileSys::VirtualFile& out_file) {
                                                     : FileSys::VirtualDir{};
     // A standalone update carries the complete merged tree; a base+update pair
     // overlays the update onto the base (SPEC §4.1.4).
-    const auto merged = FileSys::NupContainer::MergeShadowDirs(base_romfs, update_romfs);
+    auto merged = FileSys::NupContainer::MergeShadowDirs(base_romfs, update_romfs);
+    if (const auto pack_index = nup->FindUpgradePack(base_title_id)) {
+        LOG_INFO(Loader, "NUP upgrade pack {:016X} layered over the update",
+                 nup->GetPackages()[*pack_index].title_id);
+        merged = FileSys::NupContainer::MergeShadowDirs(merged, nup->GetRomFSDir(*pack_index));
+    }
     if (merged == nullptr) {
         return ResultStatus::ErrorNoRomFS;
     }

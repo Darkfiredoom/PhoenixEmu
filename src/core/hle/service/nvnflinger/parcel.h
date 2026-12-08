@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <vector>
@@ -36,11 +38,16 @@ public:
     template <typename T>
     void Read(T& val) {
         static_assert(std::is_trivially_copyable_v<T>, "T must be trivially copyable.");
-        ASSERT(read_index + sizeof(T) <= read_buffer.size());
+        if (read_index > read_buffer.size() || sizeof(T) > read_buffer.size() - read_index) {
+            ASSERT(read_index + sizeof(T) <= read_buffer.size());
+            val = T{};
+            read_index = read_buffer.size();
+            return;
+        }
 
         std::memcpy(&val, read_buffer.data() + read_index, sizeof(T));
         read_index += sizeof(T);
-        read_index = Common::AlignUp(read_index, 4);
+        read_index = (std::min)(Common::AlignUp(read_index, 4), read_buffer.size());
     }
 
     template <typename T>
@@ -67,7 +74,11 @@ public:
     template <typename T>
     T ReadUnaligned() {
         static_assert(std::is_trivially_copyable_v<T>, "T must be trivially copyable.");
-        ASSERT(read_index + sizeof(T) <= read_buffer.size());
+        if (read_index > read_buffer.size() || sizeof(T) > read_buffer.size() - read_index) {
+            ASSERT(read_index + sizeof(T) <= read_buffer.size());
+            read_index = read_buffer.size();
+            return T{};
+        }
 
         T val;
         std::memcpy(&val, read_buffer.data() + read_index, sizeof(T));
@@ -92,27 +103,34 @@ public:
 
     std::u16string ReadInterfaceToken() {
         [[maybe_unused]] const u32 unknown = Read<u32>();
-        const u32 length = Read<u32>();
+        const u32 raw_length = Read<u32>();
+        const std::size_t available = (read_buffer.size() - read_index) / sizeof(char16_t);
+        const std::size_t count = static_cast<std::size_t>(
+            (std::min)(u64{raw_length} + 1, static_cast<u64>(available)));
 
         std::u16string token;
-        token.reserve(length + 1);
+        token.reserve(count);
 
-        for (u32 ch = 0; ch < length + 1; ++ch) {
+        for (std::size_t ch = 0; ch < count; ++ch) {
             token.push_back(ReadUnaligned<u16>());
         }
 
-        read_index = Common::AlignUp(read_index, 4);
+        read_index = (std::min)(Common::AlignUp(read_index, 4), read_buffer.size());
 
         return token;
     }
 
     void DeserializeHeader() {
-        ASSERT(read_buffer.size() > sizeof(ParcelHeader));
+        if (read_buffer.size() <= sizeof(ParcelHeader)) {
+            ASSERT(read_buffer.size() > sizeof(ParcelHeader));
+            read_index = read_buffer.size();
+            return;
+        }
 
         ParcelHeader header{};
         std::memcpy(&header, read_buffer.data(), sizeof(ParcelHeader));
 
-        read_index = header.data_offset;
+        read_index = (std::min)(std::size_t{header.data_offset}, read_buffer.size());
     }
 
 private:

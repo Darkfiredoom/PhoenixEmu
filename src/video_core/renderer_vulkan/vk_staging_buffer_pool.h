@@ -105,6 +105,10 @@ private:
 
     void ReleaseCache(MemoryUsage usage);
 
+    void ReleaseIdleCache(StagingBuffersCache& cache);
+
+    void ReleaseIdleBuffers();
+
     void ReleaseLevel(StagingBuffersCache& cache, size_t log2);
 
     const Device& device;

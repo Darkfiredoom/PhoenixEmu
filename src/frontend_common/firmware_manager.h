@@ -81,6 +81,18 @@ inline bool CheckFirmwarePresence(Core::System &system)
     return true;
 }
 
+enum class HomeMenu {
+    Switch2,
+    Switch1,
+    Switch2Format,
+    Unreadable,
+    Missing,
+};
+
+HomeMenu FindHomeMenu(Core::System& system);
+
+std::size_t CountSwitch2Ncas(const std::vector<FileSys::VirtualFile>& files);
+
 /**
  * \brief Verifies if firmware is properly installed and is in the correct version range.
  * \param system The system to check firmware on.

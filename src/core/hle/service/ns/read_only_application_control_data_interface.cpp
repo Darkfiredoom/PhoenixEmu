@@ -38,40 +38,57 @@ void JPGToMemory(void* context, void* data, int size) {
     buffer->insert(buffer->end(), char_data, char_data + size);
 }
 
-void SanitizeJPEGImageSize(std::vector<u8>& image) {
-    constexpr std::size_t max_jpeg_image_size = 0x20000;
-    constexpr int profile_dimensions = 174; // for grid view thingy
-    int original_width, original_height, color_channels;
+std::vector<u8> EncodeJPEGWithin(const u8* pixels, int dimensions, std::size_t capacity) {
+    for (const int quality : {90, 75, 50, 25}) {
+        std::vector<u8> encoded;
+        if (stbi_write_jpg_to_func(JPGToMemory, &encoded, dimensions, dimensions, STBI_rgb, pixels,
+                                   quality) &&
+            encoded.size() <= capacity) {
+            return encoded;
+        }
+    }
+    return {};
+}
 
-    auto* plain_image =
-        stbi_load_from_memory(image.data(), static_cast<int>(image.size()), &original_width,
-                              &original_height, &color_channels, STBI_rgb);
+} // namespace
 
+void FitControlIcon(std::vector<u8>& icon, std::size_t icon_area_size, u8 flag1) {
+    constexpr int profile_icon_dimensions = 174;
+    constexpr int application_icon_dimensions = 256;
+    const bool fits = icon.size() <= icon_area_size;
+    if (flag1 != 1 && fits) {
+        return;
+    }
+    const int dimensions = flag1 == 1 ? profile_icon_dimensions : application_icon_dimensions;
+
+    int width, height, color_channels;
+    auto* plain_image = stbi_load_from_memory(icon.data(), static_cast<int>(icon.size()), &width,
+                                              &height, &color_channels, STBI_rgb);
     if (plain_image == nullptr) {
         LOG_ERROR(Service_NS, "Failed to load JPEG for sanitization.");
+        if (!fits) {
+            icon.clear();
+        }
         return;
     }
 
-    if (original_width != profile_dimensions || original_height != profile_dimensions) {
-        std::vector<u8> out_image(profile_dimensions * profile_dimensions * STBI_rgb);
-        stbir_resize_uint8_srgb(plain_image, original_width, original_height, 0, out_image.data(),
-                                profile_dimensions, profile_dimensions, 0, STBI_rgb, 0,
-                                STBIR_FILTER_BOX);
-        image.clear();
-        if (!stbi_write_jpg_to_func(JPGToMemory, &image, profile_dimensions, profile_dimensions,
-                                    STBI_rgb, out_image.data(), 90)) {
-            LOG_ERROR(Service_NS, "Failed to resize the user provided image.");
+    if (width == dimensions && height == dimensions) {
+        if (!fits) {
+            icon = EncodeJPEGWithin(plain_image, dimensions, icon_area_size);
         }
+    } else {
+        std::vector<u8> resized(dimensions * dimensions * STBI_rgb);
+        stbir_resize_uint8_srgb(plain_image, width, height, 0, resized.data(), dimensions,
+                                dimensions, 0, STBI_rgb, 0, STBIR_FILTER_BOX);
+        icon = EncodeJPEGWithin(resized.data(), dimensions, icon_area_size);
     }
 
     stbi_image_free(plain_image);
 
-    if (image.size() > max_jpeg_image_size) {
-        image.resize(max_jpeg_image_size);
+    if (icon.empty()) {
+        LOG_ERROR(Service_NS, "Control icon does not fit {} bytes; sending none.", icon_area_size);
     }
 }
-
-} // namespace
 
 
 // IAsyncValue implementation for ListApplicationTitle
@@ -275,9 +292,7 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData2(
             final_icon_data.resize(full_size);
             control.second->Read(final_icon_data.data(), full_size);
 
-            if (flag1 == 1) {
-                SanitizeJPEGImageSize(final_icon_data);
-            }
+            FitControlIcon(final_icon_data, icon_area_size, flag1);
         }
     }
 
@@ -423,9 +438,7 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutB
             final_icon_data.resize(full_size);
             control.second->Read(final_icon_data.data(), full_size);
 
-            if (flag1 == 1) {
-                SanitizeJPEGImageSize(final_icon_data);
-            }
+            FitControlIcon(final_icon_data, icon_area_size, flag1);
         }
     }
 

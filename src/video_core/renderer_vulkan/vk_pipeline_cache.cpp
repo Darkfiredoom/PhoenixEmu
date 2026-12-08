@@ -490,6 +490,10 @@ size_t GetTotalPipelineWorkers(const Device& device) {
 #endif
 }
 
+bool KeepsDivergentBarriersNatively(bool is_nvidia, NvidiaArchitecture architecture) noexcept {
+    return is_nvidia && architecture >= NvidiaArchitecture::Arch_Volta;
+}
+
 } // Anonymous namespace
 
 size_t ComputePipelineCacheKey::Hash() const noexcept {
@@ -563,7 +567,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     const VkDriverId driver_id{device.GetDriverID()};
 #if defined(__unix__) && !defined(__APPLE__) && !defined(__ANDROID__)
     if (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY) {
-        // The driver's disk cache is the only one kept on NVIDIA (DriverCachesPipelines). The Qt
+        // The driver's disk cache is the only one kept on NVIDIA (DriverCachesPipelines). The
         // frontend sets both variables at startup unless the user did.
         const char* const path = std::getenv("__GL_SHADER_DISK_CACHE_PATH");
         const char* const size = std::getenv("__GL_SHADER_DISK_CACHE_SIZE");
@@ -571,6 +575,13 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                  "NVIDIA shader disk cache: __GL_SHADER_DISK_CACHE_PATH={}, "
                  "__GL_SHADER_DISK_CACHE_SIZE={}",
                  path != nullptr ? path : "unset", size != nullptr ? size : "unset");
+    } else if (driver_id == VK_DRIVER_ID_MESA_RADV ||
+               driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA ||
+               driver_id == VK_DRIVER_ID_MESA_NVK ||
+               driver_id == VK_DRIVER_ID_MESA_TURNIP) {
+        const char* const max_size = std::getenv("MESA_SHADER_CACHE_MAX_SIZE");
+        LOG_INFO(Render_Vulkan, "Mesa shader disk cache: MESA_SHADER_CACHE_MAX_SIZE={}",
+                 max_size != nullptr ? max_size : "unset");
     }
 #endif
     const VkShaderStageFlags subgroup_stages{device.GetSubgroupSupportedStages()};
@@ -689,6 +700,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .max_subgroup_size = device.GetMaxSubgroupSize(),
         .has_broken_robust =
             device.IsNvidia() && device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
+        .has_broken_mesh_user_sgprs = driver_id == VK_DRIVER_ID_MESA_RADV &&
+                                      device.GetDriverVersion() < VK_MAKE_VERSION(26, 2, 5),
         .has_broken_global_memory_search_call =
             driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
             device.GetNvidiaArch() <= NvidiaArchitecture::Arch_Pascal,
@@ -718,6 +731,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .max_descriptor_set_sampled_images = device.GetMaxDescriptorSetSampledImages(),
         .max_descriptor_set_storage_images = device.GetMaxDescriptorSetStorageImages(),
         .max_descriptor_set_input_attachements = device.GetMaxDescriptorSetInputAttachments(),
+        .max_compute_shared_memory_size = device.GetMaxComputeSharedMemorySize(),
         .support_float64 = device.IsFloat64Supported(),
         .support_float16 = device.IsFloat16Supported(),
         .support_int64 = device.IsShaderInt64Supported(),
@@ -730,6 +744,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_viewport_mask = device.IsNvViewportArray2Supported(),
         .support_geometry_shader_passthrough = device.IsNvGeometryShaderPassthroughSupported(),
         .support_conditional_barrier = device.SupportsConditionalBarriers(),
+        .native_divergent_barriers =
+            KeepsDivergentBarriersNatively(device.IsNvidia(), device.GetNvidiaArch()),
         .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
         .support_byte_addressed_r16 = true,
         // The arrays are indexed per invocation, which needs nonuniform indexing to be defined.
@@ -4048,6 +4064,16 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
     }
 
     auto program{TranslateProgram(pools.inst, pools.block, env, cfg, host_info)};
+    if (program.info.removed_divergent_barriers != 0) {
+        LOG_WARNING(Render_Vulkan,
+                    "Compute shader {:016x}: removed {} barriers in divergent control flow to "
+                    "avoid a GPU hang; expect possible rendering errors",
+                    key.unique_hash, program.info.removed_divergent_barriers);
+    }
+    if (program.info.keeps_divergent_barriers) {
+        LOG_WARNING(Render_Vulkan, "Compute shader {:016x} keeps barriers in divergent control flow",
+                    key.unique_hash);
+    }
     // VK_DRIVER_ID_AURORA_BOREALIS (Vulkan-Docs #2841), not yet in a tagged Vulkan-Headers.
     constexpr auto driver_id_aurora_borealis = static_cast<VkDriverIdKHR>(35);
     const VkDriverIdKHR driver_id = device.GetDriverID();

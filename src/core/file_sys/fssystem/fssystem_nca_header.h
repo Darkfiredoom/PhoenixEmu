@@ -81,6 +81,7 @@ struct NcaHeader {
     // An NCA3 stored with a plaintext header and plaintext sections (every FS encryption type
     // None), as produced by game converters and stored in NX archives.
     static constexpr u32 MagicDecrypted = Common::MakeMagic('D', 'N', 'C', 'A');
+    static constexpr u32 MagicSwitch2 = Common::MakeMagic('N', 'H', 'R', '0');
 
     static constexpr u32 Magic = Magic3;
 

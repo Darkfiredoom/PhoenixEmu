@@ -6,12 +6,19 @@
 
 #pragma once
 
+#include <cstddef>
+#include <span>
+#include <vector>
+
 #include "core/hle/service/cmif_types.h"
 #include "core/hle/service/service.h"
 #include "core/hle/service/ns/language.h"
 #include "core/hle/service/ns/ns_types.h"
 
 namespace Service::NS {
+
+std::vector<u64> DecodeApplicationIds(std::span<const u8> bytes);
+void FitControlIcon(std::vector<u8>& icon, std::size_t icon_area_size, u8 flag1);
 
 class IReadOnlyApplicationControlDataInterface final
     : public ServiceFramework<IReadOnlyApplicationControlDataInterface> {

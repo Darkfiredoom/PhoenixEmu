@@ -62,6 +62,7 @@ public:
     void SetDeferralCancelHandler(DeferralCancelHandler&& handler);
 
     Result LoopProcess();
+    void SkipLoop();
     void StartAdditionalHostThreads(const char* name, size_t num_threads);
 
     static void RunServer(std::unique_ptr<ServerManager>&& server);
@@ -111,6 +112,7 @@ private:
 
     // Host state tracking
     Common::Event m_stopped{};
+    std::atomic_bool m_loop_entered{};
     /// The services this manager serves, and the command its threads are handling (~0 for none):
     /// a stop that waits on a stuck request names it in the log.
     std::string m_service_names{};

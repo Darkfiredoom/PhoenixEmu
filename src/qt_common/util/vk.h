@@ -59,7 +59,9 @@ class Record {
 public:
     explicit Record(std::string_view name, const std::vector<VkPresentModeKHR>& vsync_modes,
                     bool has_broken_compute, u32 vendor_id = 0, bool integrated = false,
-                    u64 vram_bytes = 0);
+                    u64 vram_bytes = 0, std::string_view device_name = {},
+                    VkPhysicalDeviceType device_type = VK_PHYSICAL_DEVICE_TYPE_OTHER,
+                    u64 local_memory = 0);
     ~Record();
 
     const std::string name;
@@ -68,7 +70,13 @@ public:
     const u32 vendor_id;   ///< PCI vendor (0x1002 AMD, 0x10DE NVIDIA, 0x8086 Intel)
     const bool integrated; ///< VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
     const u64 vram_bytes;  ///< Sum of the device-local memory heaps
+    const std::string device_name;
+    const VkPhysicalDeviceType device_type;
+    const u64 local_memory;
 };
+
+size_t PickedIndex(const std::vector<Record>& records, u32 saved_index,
+                   std::string_view saved_name);
 
 // TODO(crueter): Port some configure_graphics.cpp stuff
 void PopulateRecords(std::vector<Record>& records, QWindow* window);

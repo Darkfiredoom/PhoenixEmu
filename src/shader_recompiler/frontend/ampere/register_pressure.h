@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <optional>
 #include <vector>
 #include "shader_recompiler/frontend/ampere/instruction.h"
 
@@ -17,18 +18,21 @@ inline u64 NativeRegisterCopy(u32 destination_bank, u32 destination, u32 source_
     return 0x5c98000000070000ULL | (u64{10} << 44) | destination | (u64{destination_bank} << 8) |
            (u64{source_bank} << 10) | (u64{source} << 20);
 }
-// Preserve high guest registers in SSA while borrowing aligned low quartets
-// for one native instruction. The expanded instruction owns its temporary bank.
-inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 reserved) {
-    RegisterPressure result{input};
-    if (reserved < 4 || reserved > 246 || (reserved & 3)) {
-        result.valid = false;
-        return result;
-    }
-    struct Operand {
-        u32 bit, count;
-    };
-    std::vector<Operand> operands;
+struct RegisterOperand {
+    u32 bit, count;
+};
+
+constexpr u32 TmmlCoordinateCount(u32 dimension) {
+    constexpr std::array<u32, 4> counts{1, 2, 3, 3};
+    return dimension < counts.size() ? counts[dimension] : 0;
+}
+
+constexpr u32 TmmlSourceACount(u32 opcode, u32 coordinates, u32 source_b) {
+    return opcode == 0x36a || source_b == 255 ? coordinates : (coordinates + 1) / 2;
+}
+
+inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instruction& input) {
+    std::vector<RegisterOperand> operands;
     const auto operand = [&](u32 bit, u32 count = 1) { operands.push_back({bit, count}); };
     const u32 opcode = input.Bits(0, 12);
     switch (opcode) {
@@ -257,10 +261,72 @@ inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 re
         operand(24, opcode == 0x381 || opcode == 0x386 || input.Bits(90, 1) ? 2 : 1);
         break;
     }
+    case 0xf66: {
+        const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
+        const u32 dimension = input.Bits(61, 3);
+        const bool split = input.Bits(64, 8) != 255;
+        operand(16, split ? std::min(channels, 2U) : channels);
+        operand(24, dimension == 2 || dimension == 5 || input.Bits(78, 1) ? 2 : 1);
+        operand(32);
+        if (split && channels > 2)
+            operand(64, channels - 2);
+        break;
+    }
+    case 0xb69:
+    case 0xf69:
+    case 0x36a: {
+        const u32 coordinates = TmmlCoordinateCount(input.Bits(61, 3));
+        if (coordinates == 0)
+            return std::nullopt;
+        const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
+        const bool split = input.Bits(64, 8) != 255;
+        const u32 in_a = TmmlSourceACount(opcode, coordinates, input.Bits(32, 8));
+        operand(16, split ? std::min(channels, 2U) : channels);
+        operand(24, in_a);
+        operand(32);
+        if (split && channels > 2)
+            operand(64, channels - 2);
+        break;
+    }
+    case 0x370:
+    case 0xb6f: {
+        const u32 channels = static_cast<u32>(std::popcount(input.Bits(72, 4)));
+        operand(16, std::min(channels, 2U));
+        operand(24, opcode == 0x370 ? 2 : 1);
+        if (channels > 2)
+            operand(64, channels - 2);
+        break;
+    }
     default:
+        return std::nullopt;
+    }
+    return operands;
+}
+
+inline bool NamesRegisterAtBit32(const Instruction& input,
+                                 const std::optional<std::vector<RegisterOperand>>& operands) {
+    return input.Bits(9, 3) == 1 || input.Bits(0, 12) == 0xb60 ||
+           (operands && std::ranges::any_of(*operands, [](RegisterOperand operand) { return operand.bit == 32; }));
+}
+
+inline bool SpanCrossesReserved(const Instruction& input,
+                                const std::optional<std::vector<RegisterOperand>>& operands, u32 reserved) {
+    return operands && std::ranges::any_of(*operands, [&](RegisterOperand operand) {
+               const u32 reg = input.Bits(operand.bit, 8);
+               return reg < reserved && reg + operand.count > reserved;
+           });
+}
+
+// Preserve high guest registers in SSA while borrowing aligned low quartets
+// for one native instruction. The expanded instruction owns its temporary bank.
+inline RegisterPressure PrepareRegisterPressure(const Instruction& input, u32 reserved) {
+    RegisterPressure result{input};
+    const auto known = RegisterOperands(input);
+    if (!known || reserved < 4 || reserved > 246 || (reserved & 3)) {
         result.valid = false;
         return result;
     }
+    const auto& operands = *known;
     std::array<bool, 256> used{};
     std::array<bool, 64> groups{};
     for (const auto [bit, count] : operands) {

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -82,6 +83,7 @@ private:
     bool IsReportingEnabled() const;
 
     System& system;
+    mutable std::once_flag fs_access_log_cleared;
 };
 
 } // namespace Core

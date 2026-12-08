@@ -66,6 +66,9 @@ public:
     /// Wait up to timeout until syncpoint reaches expected_value: true if reached.
     bool WaitHostFor(u32 syncpoint_id, u32 expected_value, std::chrono::milliseconds timeout);
 
+    bool WaitHostFor(u32 syncpoint_id, u32 expected_value, std::chrono::milliseconds timeout,
+                     const std::stop_token& stop_token);
+
     /// As WaitHost, until the value is reached or stop_token is stopped: true if it was reached.
     bool WaitHost(u32 syncpoint_id, u32 expected_value, const std::stop_token& stop_token);
 

@@ -25,6 +25,8 @@
 #include <cstring>
 
 #include "common/assert.h"
+#include "common/logging.h"
+#include "dynarmic/backend/x64/commit_retry.h"
 #include "dynarmic/mcl/bit.hpp"
 #include "dynarmic/backend/x64/xbyak.h"
 
@@ -264,6 +266,24 @@ size_t BlockOfCode::SpaceRemaining() const {
     return remaining;
 }
 
+bool CommitCodeSpaceWithRetry(std::size_t new_size,
+                              const std::function<bool()>& try_commit,
+                              const std::function<std::uint32_t()>& last_error,
+                              const std::function<void(std::uint32_t)>& sleep_ms) noexcept {
+    for (int attempt = 0; !try_commit(); ++attempt) {
+        const std::uint32_t error = last_error();
+        if (attempt == 0) {
+            LOG_WARNING(Core, "Can't commit {} MiB of JIT code space yet (error {}), retrying",
+                        new_size >> 20, error);
+        }
+        if (attempt == 100) {
+            return false;
+        }
+        sleep_ms(attempt < 10 ? 10U : 100U);
+    }
+    return true;
+}
+
 void BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {
 #ifdef _WIN32
     if (far_code_begin) {
@@ -272,18 +292,16 @@ void BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {
         const size_t far_need = (in_far_code ? size_ : size_t(far_code_ptr - top_)) + codesize;
         if (far_committed_end < far_need) {
             const size_t new_end = std::min<size_t>(maxSize_, (std::max)((std::max)(far_committed_end, far_begin) + COMMIT_STEP, far_need));
-            // Wait for the commit as below.
-            for (int attempt = 0; !VirtualAlloc(top_ + far_begin, new_end - far_begin, MEM_COMMIT, PAGE_EXECUTE_READWRITE); ++attempt) {
-                const DWORD error = GetLastError();
-                if (attempt == 0) {
-                    LOG_WARNING(Core, "Can't commit {} MiB of far JIT code space yet (error {}), retrying",
-                                (new_end - far_begin) >> 20, error);
-                }
-                if (attempt == 100) {
-                    UNREACHABLE_MSG("Can't commit {} MiB of far JIT code space, out of memory (error {})",
-                                    (new_end - far_begin) >> 20, error);
-                }
-                Sleep(attempt < 10 ? 10 : 100);
+            if (!CommitCodeSpaceWithRetry(
+                    new_end - far_begin,
+                    [&] {
+                        return VirtualAlloc(top_ + far_begin, new_end - far_begin, MEM_COMMIT,
+                                            PAGE_EXECUTE_READWRITE) != nullptr;
+                    },
+                    [] { return static_cast<std::uint32_t>(GetLastError()); },
+                    [](std::uint32_t ms) { Sleep(ms); })) {
+                UNREACHABLE_MSG("Can't commit {} MiB of far JIT code space, out of memory (error {})",
+                                (new_end - far_begin) >> 20, GetLastError());
             }
             far_committed_end = new_end;
         }
@@ -300,20 +318,13 @@ void BlockOfCode::EnsureMemoryCommitted([[maybe_unused]] size_t codesize) {
 #    else
         constexpr DWORD protection = PAGE_EXECUTE_READWRITE;
 #    endif
-        // Windows denies commits while the system is at its commit limit, including while it
-        // grows the paging file. Emitting into pages that aren't committed crashes, so wait for
-        // the commit, up to ~10 s.
-        for (int attempt = 0; !VirtualAlloc(top_, new_size, MEM_COMMIT, protection); ++attempt) {
-            const DWORD error = GetLastError();
-            if (attempt == 0) {
-                LOG_WARNING(Core, "Can't commit {} MiB of JIT code space yet (error {}), retrying",
-                            new_size >> 20, error);
-            }
-            if (attempt == 100) {
-                UNREACHABLE_MSG("Can't commit {} MiB of JIT code space, out of memory (error {})",
-                                new_size >> 20, error);
-            }
-            Sleep(attempt < 10 ? 10 : 100);
+        if (!CommitCodeSpaceWithRetry(
+                new_size,
+                [&] { return VirtualAlloc(top_, new_size, MEM_COMMIT, protection) != nullptr; },
+                [] { return static_cast<std::uint32_t>(GetLastError()); },
+                [](std::uint32_t ms) { Sleep(ms); })) {
+            UNREACHABLE_MSG("Can't commit {} MiB of JIT code space, out of memory (error {})",
+                            new_size >> 20, GetLastError());
         }
         committed_size = new_size;
     }

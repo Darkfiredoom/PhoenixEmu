@@ -46,6 +46,7 @@ struct Frame {
     VkRect2D frame_gen_rect{}; ///< Where the game picture sits in the frame.
     /// AMD frame generation: this frame drawn from the game's image before its HUD, or null.
     VkImage frame_gen_hudless{};
+    u32 game_frame_presents{1};
 };
 
 class PresentManager {
@@ -79,6 +80,8 @@ public:
 
     /// How many additional frames can be queued without stalling the render thread
     [[nodiscard]] size_t MaxExtraFrames() const;
+
+    [[nodiscard]] size_t FreeFrames();
 
     [[nodiscard]] std::size_t SwapchainImageCount() const { return swapchain_image_count; }
     [[nodiscard]] VkFormat SwapchainImageFormat() const { return swapchain_image_format; }

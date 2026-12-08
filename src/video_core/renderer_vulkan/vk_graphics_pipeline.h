@@ -76,6 +76,15 @@ class RescalingPushConstant;
 class RenderAreaPushConstant;
 class Scheduler;
 
+bool ResolveValidVertexAttributeFormat(
+    const Device& device, const FixedPipelineState::VertexAttribute& attribute,
+    std::span<const VkVertexInputBindingDescription> vertex_bindings,
+    VkFormat& out_format) noexcept;
+
+bool EffectiveAttachmentBlendEnable(size_t attachment_index,
+                                    const FixedPipelineState::BlendingAttachment& blend,
+                                    Tegra::RenderTargetFormat color_format) noexcept;
+
 /// Mesh emulation on a device without VK_EXT_mesh_shader: the mesh program (stage 0) is built as
 /// a compute shader that writes its output to a storage buffer, and this vertex shader draws it
 /// (see Shader::Backend::SPIRV::EmitMeshEmulationVertex).

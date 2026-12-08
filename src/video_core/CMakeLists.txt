@@ -248,10 +248,12 @@ add_library(video_core STATIC
     renderer_vulkan/vk_frame_dump.h
     renderer_vulkan/vk_gpu_cost.cpp
     renderer_vulkan/vk_gpu_cost.h
+    renderer_vulkan/vk_hidden_composite.h
     renderer_vulkan/vk_graphics_pipeline.cpp
     renderer_vulkan/vk_graphics_pipeline.h
     renderer_vulkan/vk_multi_range_buffer.cpp
     renderer_vulkan/vk_multi_range_buffer.h
+    renderer_vulkan/frame_pacer.h
     renderer_vulkan/vk_master_semaphore.cpp
     renderer_vulkan/vk_master_semaphore.h
     renderer_vulkan/vk_pipeline_cache.cpp
@@ -266,6 +268,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_present_recovery.h
     renderer_vulkan/vk_query_cache.cpp
     renderer_vulkan/vk_query_cache.h
+    renderer_vulkan/vk_query_result_poll.h
     renderer_vulkan/vk_rasterizer.cpp
     renderer_vulkan/vk_rasterizer.h
     renderer_vulkan/submission_policy.h
@@ -287,6 +290,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_stream_ring.h
     renderer_vulkan/vk_swapchain.cpp
     renderer_vulkan/vk_swapchain.h
+    renderer_vulkan/vk_texel_buffer_range.h
     renderer_vulkan/vk_texture_cache.cpp
     renderer_vulkan/vk_texture_cache.h
     renderer_vulkan/vk_texture_cache_base.cpp
@@ -347,8 +351,10 @@ add_library(video_core STATIC
     texture_cache/accelerated_swizzle.cpp
     texture_cache/accelerated_swizzle.h
     texture_cache/clear_targets.h
+    texture_cache/astc_decode_scratch.h
     texture_cache/decode_bc.cpp
     texture_cache/decode_bc.h
+    texture_cache/transcode_reaper.h
     texture_cache/decode_etc.cpp
     texture_cache/decode_etc.h
     texture_cache/descriptor_table.h

@@ -98,6 +98,21 @@ void InstallFirmware(const QString& location, bool recursive) {
         return;
     }
 
+    std::vector<FileSys::VirtualFile> sources;
+    sources.reserve(out.size());
+    for (const auto& path : out) {
+        sources.push_back(vfs->OpenFile(path.generic_string(), FileSys::OpenMode::Read));
+    }
+    if (FirmwareManager::CountSwitch2Ncas(sources) != 0) {
+        QtCommon::Frontend::Warning(
+            tr("Switch 2 firmware not supported yet"),
+            tr("This firmware uses the Switch 2 format (NHR0), which PhoenixEmu cannot read yet, "
+               "with or without decryption keys. Nothing was installed and the installed firmware "
+               "is unchanged. The Switch 1 Home Menu runs with Switch 1 firmware and its "
+               "prod.keys."));
+        return;
+    }
+
     // Locate and erase the content of nand/system/Content/registered/*.nca, if any.
     auto sysnand_content_vdir = system->GetFileSystemController().GetSystemNANDContentDirectory();
     if (sysnand_content_vdir->IsWritable() &&
@@ -181,8 +196,12 @@ void InstallFirmware(const QString& location, bool recursive) {
 
 QString UnzipFirmwareToTmp(const QString& location) {
     namespace fs = std::filesystem;
-    fs::path tmp{fs::temp_directory_path() / "eden" / "firmware"};
     std::error_code ec;
+    const fs::path temp_root = fs::temp_directory_path(ec);
+    if (ec) {
+        return QString();
+    }
+    fs::path tmp{temp_root / "eden" / "firmware"};
     fs::remove_all(tmp, ec);
     if (!fs::create_directories(tmp, ec)) {
         return QString();

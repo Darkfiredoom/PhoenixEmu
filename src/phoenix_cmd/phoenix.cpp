@@ -55,6 +55,7 @@
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/loader/loader.h"
 #include "frontend_common/config.h"
+#include "frontend_common/shader_disk_cache.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/main.h"
 #include "network/network.h"
@@ -553,6 +554,7 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
 }
 
 extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+    FrontendCommon::SetUpShaderDiskCaches();
 #ifdef _WIN32
     SetUnhandledExceptionFilter(WriteCrashDump);
 #endif

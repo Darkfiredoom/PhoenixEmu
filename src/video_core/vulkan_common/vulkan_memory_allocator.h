@@ -144,6 +144,9 @@ void NoteImageFreed(VmaAllocator allocator, VmaAllocation allocation) noexcept;
                                         VmaAllocation& allocation,
                                         VmaAllocationInfo& alloc_info) const;
 
+        VkResult AllocateBuffer(const VkBufferCreateInfo& ci, MemoryUsage usage, bool may_fail,
+                                vk::Buffer& buffer) const;
+
         VmaAllocation AllocateSparseMemory(const VkMemoryRequirements &requirements,
                                            VkDeviceMemory &memory, VkDeviceSize &offset) const;
 
@@ -162,6 +165,9 @@ void NoteImageFreed(VmaAllocator allocator, VmaAllocation allocation) noexcept;
         }
 
         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const;
+
+        /// Like CreateBuffer, returning a null buffer when the device or host has no memory.
+        vk::Buffer TryCreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const;
 
         vk::Buffer CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
                                 VkDeviceSize min_alignment) const;

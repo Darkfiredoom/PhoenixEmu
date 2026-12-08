@@ -8,6 +8,7 @@
 
 #include <array>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -91,13 +92,19 @@ public:
     VirtualDir GetLogoPartition() const;
 
 private:
-    std::vector<VirtualDir> dirs;
-    std::vector<VirtualFile> files;
+    struct Section {
+        s32 index{};
+        bool partition{};
+        bool opened{};
+        VirtualFile storage;
+        VirtualDir partition_fs;
+    };
+    void OpenSection(Section& section) const;
 
-    VirtualFile romfs = nullptr;
-    VirtualDir exefs = nullptr;
-    VirtualDir logo = nullptr;
     VirtualFile file;
+    mutable std::mutex sections_mutex;
+    mutable std::vector<Section> sections;
+    std::shared_ptr<NcaReader> base_reader;
 
     Loader::ResultStatus status{};
 

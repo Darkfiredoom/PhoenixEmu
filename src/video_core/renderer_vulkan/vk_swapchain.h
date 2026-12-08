@@ -64,7 +64,7 @@ public:
     /// when no image was acquired (out of date, or the wait timed out) and the swapchain has to be
     /// recreated first.
     /// `may_flush`: false on the async present thread (see Scheduler::Wait).
-    bool AcquireNextImage(bool may_flush = true);
+    bool AcquireNextImage(bool may_flush = true, u32 game_frame_presents = 1);
 
     /// The surface reports another size than the swapchain has (a display that changed under it).
     bool SurfaceExtentChanged() const;

@@ -145,12 +145,18 @@ VkResult MasterSemaphore::SubmitQueue(vk::CommandBuffer& cmdbuf, vk::CommandBuff
                                       VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
                                       u64 host_tick) {
     const VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::QueueSubmit};
-    if (semaphore) {
-        return SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore,
-                                   host_tick);
-    } else {
-        return SubmitQueueFence(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, host_tick);
+    const VkResult result = semaphore
+        ? SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, host_tick)
+        : SubmitQueueFence(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, host_tick);
+    if (result == VK_SUCCESS) {
+        u64 previous = queue_submitted_tick.load(std::memory_order_relaxed);
+        while (previous < host_tick &&
+               !queue_submitted_tick.compare_exchange_weak(previous, host_tick,
+                                                           std::memory_order_release,
+                                                           std::memory_order_relaxed)) {
+        }
     }
+    return result;
 }
 
 static constexpr VkPipelineStageFlags wait_stage_mask_signal_only =

@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <variant>
@@ -20,6 +21,7 @@
 #include "video_core/renderer_vulkan/vk_amd_frame_gen.h"
 #include "video_core/renderer_vulkan/vk_blit_screen.h"
 #include "video_core/renderer_vulkan/vk_fsr4_upscaler.h"
+#include "video_core/renderer_vulkan/vk_hidden_composite.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -130,6 +132,8 @@ private:
                               VkDeviceSize buffer_size);
     void RenderScreenshot(std::span<const Tegra::FramebufferConfig> framebuffers);
     void RenderAppletCaptureLayer(std::span<const Tegra::FramebufferConfig> framebuffers);
+    void NoteHiddenComposite();
+    void NoteShownComposite();
 
     std::vector<Tegra::FramebufferConfig> applet_capture_layers;
     std::vector<Tegra::FramebufferConfig> screenshot_layer_scratch;
@@ -175,6 +179,18 @@ private:
     VkSurfaceFormatKHR output_format{};
     f32 output_reference_white{};
     f32 output_peak{};
+    HiddenCompositeTracker hidden_composites;
 };
+
+enum class ForceMaxClockOutcome {
+    Off,
+    Skipped,
+    Running,
+    Failed,
+};
+
+ForceMaxClockOutcome InitializeForceMaxClock(bool enabled, bool should_boost,
+                                             const std::function<void()>& start,
+                                             const std::function<void()>& reset) noexcept;
 
 } // namespace Vulkan

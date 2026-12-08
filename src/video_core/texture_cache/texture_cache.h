@@ -1209,11 +1209,25 @@ void TextureCache<P>::TickFrame() {
 
 template <class P>
 const typename P::ImageView& TextureCache<P>::GetImageView(ImageViewId id) const noexcept {
+    if (!slot_image_views.contains(id)) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 20) {
+            LOG_ERROR(HW_GPU, "Invalid image view id {:#x}, using the null view", id.index);
+        }
+        return slot_image_views[NULL_IMAGE_VIEW_ID];
+    }
     return slot_image_views[id];
 }
 
 template <class P>
 typename P::ImageView& TextureCache<P>::GetImageView(ImageViewId id) noexcept {
+    if (!slot_image_views.contains(id)) {
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 20) {
+            LOG_ERROR(HW_GPU, "Invalid image view id {:#x}, using the null view", id.index);
+        }
+        return slot_image_views[NULL_IMAGE_VIEW_ID];
+    }
     return slot_image_views[id];
 }
 
@@ -1269,6 +1283,9 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
             view.id = previous != nullptr && previous->index == view.index && !has_deleted_images
                           ? previous->id
                           : VisitImageView(view.index, compute);
+            if (!view.id) {
+                view.id = NULL_IMAGE_VIEW_ID;
+            }
             previous = &view;
             if (blacklist) {
                 if (view.blacklist && view.id != NULL_IMAGE_VIEW_ID) {
@@ -2902,6 +2919,9 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         }
     }
     if (!cleared && !UploadInChunks(image)) {
+        if constexpr (requires { runtime.PrepareImageUpload(image); }) {
+            runtime.PrepareImageUpload(image);
+        }
         auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image));
         UploadImageContents(image, staging);
         runtime.InsertUploadMemoryBarrier();
@@ -5648,7 +5668,16 @@ bool TextureCache<P>::IsFullClear(ImageViewId id, u32 slot) {
     // and the scissor's (ClearCovers), not the smallest bound attachment's, which the host clamps
     // the clear to (ClearWritesWhole checks that one).
     const auto& regs = maxwell3d->regs;
+    const auto bound_covers = [&](ImageViewId bound) {
+        if (!bound) {
+            return true;
+        }
+        const Extent3D bound_size = slot_image_views[bound].size;
+        return bound_size.width >= size.width && bound_size.height >= size.height;
+    };
     return ClearWritesFirstLayer(regs, clear_layer_count) && ClearCovers(size.width, size.height) &&
+           std::ranges::all_of(render_targets.color_buffer_ids, bound_covers) &&
+           bound_covers(render_targets.depth_buffer_id) &&
            ClearWritesTarget(regs, image.info.format, image_view.gpu_addr, slot);
 }
 

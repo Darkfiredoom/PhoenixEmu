@@ -146,10 +146,29 @@ VkSurfaceFormatKHR ChooseOutputFormat(const vk::PhysicalDevice& physical, VkSurf
 
 Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld, VkSurfaceKHR surface) {
     const std::vector<VkPhysicalDevice> devices = instance.EnumeratePhysicalDevices();
-    const u32 device_index = Settings::values.vulkan_device.GetValue();
-    if (device_index >= u32(devices.size())) {
-        LOG_ERROR(Render_Vulkan, "Invalid device index {}!", device_index);
+    if (devices.empty()) {
+        LOG_ERROR(Render_Vulkan, "No Vulkan devices found!");
         throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    const u32 saved_index = Settings::values.vulkan_device.GetValue();
+    const std::string saved_name = Settings::values.vulkan_device_name.GetValue();
+    const auto summaries = SummarizePhysicalDevices(dld, devices);
+    const PhysicalDevicePick pick = PickPhysicalDevice(summaries, saved_index, saved_name);
+    const size_t device_index = pick.index;
+    {
+        std::string list;
+        for (size_t i = 0; i < summaries.size(); ++i) {
+            const char* type =
+                summaries[i].type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU     ? "discrete"
+                : summaries[i].type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? "integrated"
+                                                                              : "other";
+            list += fmt::format("{}{}: {} ({}, {} MiB)", i == 0 ? "" : "; ", i, summaries[i].name,
+                                type, summaries[i].local_memory >> 20);
+        }
+        LOG_INFO(Render_Vulkan,
+                 "Graphics card: {} ({}), {}; saved index {}, saved name \"{}\"{}; devices: {}",
+                 summaries[device_index].name, device_index, pick.reason, saved_index, saved_name,
+                 Settings::values.vulkan_device.UsingGlobal() ? "" : " (game setting)", list);
     }
     const vk::PhysicalDevice physical_device(devices[device_index], dld);
     return Device(*instance, physical_device, surface, dld);
@@ -227,10 +246,13 @@ try
 #endif
 {
 
-    if (Settings::values.renderer_force_max_clock.GetValue() && device.ShouldBoostClocks()) {
-        turbo_mode.emplace(instance, dld);
-        scheduler.RegisterOnSubmit([this] { turbo_mode->QueueSubmitted(); });
-    }
+    (void)InitializeForceMaxClock(
+        Settings::values.renderer_force_max_clock.GetValue(), device.ShouldBoostClocks(),
+        [this] {
+            turbo_mode.emplace(instance, dld);
+            scheduler.RegisterOnSubmit([this] { turbo_mode->QueueSubmitted(); });
+        },
+        [this] { turbo_mode.reset(); });
 
 #ifdef HAS_RESHADE
     VideoCore::FxChain::Instance().LoadFromSettings();
@@ -261,6 +283,31 @@ RendererVulkan::~RendererVulkan() {
                  .count());
 }
 
+ForceMaxClockOutcome InitializeForceMaxClock(bool enabled, bool should_boost,
+                                             const std::function<void()>& start,
+                                             const std::function<void()>& reset) noexcept {
+    if (!enabled) {
+        LOG_INFO(Render_Vulkan, "Force maximum clocks: off");
+        return ForceMaxClockOutcome::Off;
+    }
+    if (!should_boost) {
+        LOG_INFO(Render_Vulkan, "Force maximum clocks: skipped (driver not on the list, Steam "
+                                "Deck, or a debugging tool attached)");
+        return ForceMaxClockOutcome::Skipped;
+    }
+    try {
+        start();
+        LOG_INFO(Render_Vulkan, "Force maximum clocks: running (costs power; not for laptops "
+                                "on battery)");
+        return ForceMaxClockOutcome::Running;
+    } catch (const std::exception& exception) {
+        reset();
+        LOG_WARNING(Render_Vulkan, "Force maximum clocks: skipped (its device failed: {})",
+                    exception.what());
+        return ForceMaxClockOutcome::Failed;
+    }
+}
+
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {
     const bool trace = Common::DkbFrameTrace::Enabled();
     const auto entered = trace ? std::chrono::steady_clock::now()
@@ -272,8 +319,11 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     RenderAppletCaptureLayer(framebuffers);
 
     if (!render_window.IsShown()) {
+        NoteHiddenComposite();
+        FinishHiddenComposite(scheduler, [this] { rasterizer.TickFrame(); });
         return;
     }
+    NoteShownComposite();
 
     if (VideoCommon::StutterTrace::Enabled()) {
         VideoCommon::StutterTrace::OnPresent();
@@ -325,14 +375,18 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     if (output.IsHdr()) {
         frame_gen.Pause();
     } else {
-        void(frame_gen.WantedGenerations(present_manager.MaxExtraFrames()));
+        void(frame_gen.WantedGenerations(present_manager.MaxExtraFrames(),
+                                         present_manager.FreeFrames()));
 
         frame_gen.Process(device, frame, frame->image_format, GuestExtent(framebuffers));
 
         const size_t generated_frames = frame_gen.GeneratedFrameCount();
+        const u32 game_frame_presents = static_cast<u32>(generated_frames) + 1;
+        frame->game_frame_presents = game_frame_presents;
         for (size_t generation = 0; generation < generated_frames; ++generation) {
             Frame* generated = present_manager.GetRenderFrame();
             generated->frame_gen_hudless = VK_NULL_HANDLE;
+            generated->game_frame_presents = game_frame_presents;
             blit_swapchain.PrepareFrame(device, generated, render_window.GetFramebufferLayout());
             frame_gen.GenerateInto(device, generated, generation);
             scheduler.Flush(*generated->render_ready);
@@ -380,6 +434,23 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
                      ms(presenting - acquired), ms(presented - presenting), ms(end - presented));
         }
         trace_last_frame = entered;
+    }
+}
+
+void RendererVulkan::NoteHiddenComposite() {
+    const auto log = hidden_composites.NoteHidden(HiddenCompositeTracker::Clock::now());
+    if (log.kind == HiddenCompositeTracker::LogKind::Started) {
+        LOG_WARNING(Render_Vulkan, "Composite: window not shown, frames are not presented");
+    } else if (log.kind == HiddenCompositeTracker::LogKind::StillHidden) {
+        LOG_WARNING(Render_Vulkan, "Composite: window still not shown, {} frames not presented",
+                    log.delta);
+    }
+}
+
+void RendererVulkan::NoteShownComposite() {
+    if (const auto skipped = hidden_composites.NoteShown()) {
+        LOG_INFO(Render_Vulkan, "Composite: window shown again after {} frames not presented",
+                 *skipped);
     }
 }
 

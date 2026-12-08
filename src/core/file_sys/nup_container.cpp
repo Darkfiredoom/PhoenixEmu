@@ -5,10 +5,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <list>
 #include <map>
 #include <memory>
@@ -38,6 +40,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "common/swap.h"
+#include "core/file_sys/common_funcs.h"
 #include "core/file_sys/vfs/vfs_offset.h"
 
 namespace FileSys {
@@ -53,6 +56,9 @@ u64 CurrentProcessId() {
 
 bool ProcessAlive(u64 pid) {
 #ifdef _WIN32
+    if (pid == 0 || pid > std::numeric_limits<DWORD>::max()) {
+        return false;
+    }
     const HANDLE process =
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
     if (process == nullptr) {
@@ -63,8 +69,21 @@ bool ProcessAlive(u64 pid) {
     CloseHandle(process);
     return alive;
 #else
+    if (pid == 0 || pid > static_cast<u64>(std::numeric_limits<pid_t>::max())) {
+        return false;
+    }
     return kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
 #endif
+}
+
+bool IsAllDigits(std::string_view text) {
+    return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+}
+
+bool IsLowerHex16(std::string_view text) {
+    return text.size() == 16 && std::ranges::all_of(text, [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
 }
 
 // Removes spill files of processes that ended without deleting them (a crash or a forced
@@ -76,28 +95,53 @@ void RemoveSpillsOfEndedRuns(const std::filesystem::path& dir) {
     u64 bytes = 0;
     const auto now = std::filesystem::file_time_type::clock::now();
     for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        const auto name = entry.path().filename().string();
-        if (!name.ends_with(".tmp") || !entry.is_regular_file(ec)) {
+        std::error_code entry_ec;
+        const auto st = entry.symlink_status(entry_ec);
+        if (entry_ec || !std::filesystem::is_regular_file(st)) {
             continue;
         }
-        const auto dash = name.find('-');
-        const auto owner = name.substr(0, dash);
-        bool leftover;
-        if (dash != std::string::npos && dash <= 10 && !owner.empty() &&
-            std::ranges::all_of(owner, [](char c) { return c >= '0' && c <= '9'; })) {
-            const u64 pid = std::stoull(owner);
-            leftover = pid != CurrentProcessId() && !ProcessAlive(pid);
+        const auto name = entry.path().filename().string();
+        if (!name.ends_with(".tmp")) {
+            continue;
+        }
+        const std::string_view stem{name.data(), name.size() - 4};
+        const auto first_dash = stem.find('-');
+        if (first_dash == std::string_view::npos) {
+            continue;
+        }
+        const auto second_dash = stem.find('-', first_dash + 1);
+        bool leftover = false;
+        if (second_dash != std::string_view::npos) {
+            if (stem.find('-', second_dash + 1) != std::string_view::npos) {
+                continue;
+            }
+            const auto owner = stem.substr(0, first_dash);
+            const auto random_hex = stem.substr(first_dash + 1, second_dash - first_dash - 1);
+            const auto index = stem.substr(second_dash + 1);
+            if (!owner.empty() && owner.size() <= 10 && owner[0] != '0' && IsAllDigits(owner) &&
+                IsLowerHex16(random_hex) && IsAllDigits(index)) {
+                u64 pid = 0;
+                const auto [ptr, parse_ec] =
+                    std::from_chars(owner.data(), owner.data() + owner.size(), pid);
+                if (parse_ec == std::errc{} && ptr == owner.data() + owner.size()) {
+                    leftover = pid != CurrentProcessId() && !ProcessAlive(pid);
+                }
+            }
         } else {
-            const auto written = entry.last_write_time(ec);
-            leftover = !ec && now - written > std::chrono::hours{1};
+            const auto random_hex = stem.substr(0, first_dash);
+            const auto index = stem.substr(first_dash + 1);
+            if (IsLowerHex16(random_hex) && IsAllDigits(index)) {
+                const auto written = entry.last_write_time(entry_ec);
+                leftover = !entry_ec && now - written > std::chrono::hours{1};
+            }
         }
         if (!leftover) {
             continue;
         }
-        const auto size = entry.file_size(ec);
-        if (std::filesystem::remove(entry.path(), ec)) {
+        const auto size = entry.file_size(entry_ec);
+        if (std::filesystem::remove(entry.path(), entry_ec)) {
             ++removed;
-            bytes += ec ? 0 : size;
+            bytes += entry_ec ? 0 : size;
         }
     }
     if (removed != 0) {
@@ -655,11 +699,14 @@ NupContainer::NupContainer(VirtualFile file_, std::size_t memory_cache_cap,
                            std::filesystem::path spill_dir_)
     : file(std::move(file_)), cache(std::make_shared<NupDecompressCache>()) {
     cache->cap = memory_cache_cap;
-    cache->spill_dir = spill_dir_.empty()
+    const bool default_spill_dir = spill_dir_.empty();
+    cache->spill_dir = default_spill_dir
                            ? Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "nup"
                            : std::move(spill_dir_);
-    static std::once_flag sweep;
-    std::call_once(sweep, [dir = cache->spill_dir] { RemoveSpillsOfEndedRuns(dir); });
+    if (default_spill_dir) {
+        static std::once_flag sweep;
+        std::call_once(sweep, [dir = cache->spill_dir] { RemoveSpillsOfEndedRuns(dir); });
+    }
     if (file == nullptr) {
         return;
     }
@@ -1027,6 +1074,50 @@ std::optional<std::size_t> NupContainer::FindBestUpdatePackage(std::optional<u64
         }
     }
     return best;
+}
+
+bool NupContainer::HasUpgradePackMarker(u32 dir_index) const {
+    if (dir_index >= dirs.size()) {
+        return false;
+    }
+    const DirNode& node = dirs[dir_index];
+    const u64 end = static_cast<u64>(node.first_child) + node.child_count;
+    for (u64 slot = node.first_child; slot < end; ++slot) {
+        const u32 child = children[slot];
+        if (child >= dirs.size()) {
+            const std::string& name = files[child - dirs.size()].name;
+            if (name == "AoCUpgradeVersion.txt" || name.find(".Nin_Ounce") != std::string::npos) {
+                return true;
+            }
+        } else if (HasUpgradePackMarker(child)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<std::size_t> NupContainer::FindUpgradePack(u64 program_id) const {
+    const u64 own_base = GetBaseTitleID(program_id);
+    const u64 switch1_base = GetSwitch1ApplicationID(own_base);
+    if (switch1_base == own_base) {
+        return std::nullopt;
+    }
+
+    std::optional<std::size_t> pack;
+    for (std::size_t i = 0; i < packages.size(); ++i) {
+        const auto& package = packages[i];
+        if (package.kind != PackageKind::Addon ||
+            GetBaseTitleID(package.title_id) != switch1_base) {
+            continue;
+        }
+        if (pack && package.version <= packages[*pack].version) {
+            continue;
+        }
+        if (HasUpgradePackMarker(package.romfs_dir)) {
+            pack = i;
+        }
+    }
+    return pack;
 }
 
 VirtualFile NupContainer::OpenFile(std::size_t file_index) {

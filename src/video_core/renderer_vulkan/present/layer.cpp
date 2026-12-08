@@ -257,6 +257,9 @@ void Layer::SetAntiAliasPass(const Device& device) {
     if (!std::holds_alternative<std::monostate>(anti_alias) && anti_alias_setting == filters.get_anti_aliasing())
         return;
 
+    WaitBeforeReplacingAntiAlias(!std::holds_alternative<std::monostate>(anti_alias),
+                                 resource_ticks, [this](u64 tick) { scheduler.Wait(tick); });
+
     anti_alias_setting = filters.get_anti_aliasing();
 
     const VkExtent2D render_area{

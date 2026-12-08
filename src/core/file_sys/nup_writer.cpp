@@ -814,6 +814,15 @@ private:
             }
         }
         std::ranges::sort(versions);
+        for (size_t i = 1; i < versions.size(); ++i) {
+            if (versions[i].first == versions[i - 1].first &&
+                versions[i].second.parent_path() == versions[i - 1].second.parent_path()) {
+                throw PackError(PackResult::InvalidSource,
+                                ToUtf8(versions[i - 1].second) + " and " +
+                                    ToUtf8(versions[i].second) + " are both update " +
+                                    std::to_string(versions[i].first));
+            }
+        }
         const u8 update_flags = base_title_id ? 0 : FlagStandaloneUpdate;
         for (const auto& [version, path] : versions) {
             AddPackage(KindUpdate, path, static_cast<u32>(version), {}, update_flags,

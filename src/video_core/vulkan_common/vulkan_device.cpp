@@ -1271,6 +1271,20 @@ bool Device::IsFormatSupported(VkFormat wanted_format, VkFormatFeatureFlags want
     return (supported_usage & wanted_usage) == wanted_usage;
 }
 
+VkDeviceSize Device::GetTexelBufferOffsetAlignment(VkDeviceSize texel_alignment) const {
+    const auto& limits = properties.texel_buffer_alignment;
+    if (limits.sType == 0) {
+        return properties.properties.limits.minTexelBufferOffsetAlignment;
+    }
+    const auto effective = [texel_alignment](VkDeviceSize alignment, VkBool32 single_texel) {
+        return single_texel ? (std::min)(alignment, texel_alignment) : alignment;
+    };
+    return (std::max)(effective(limits.uniformTexelBufferOffsetAlignmentBytes,
+                                limits.uniformTexelBufferOffsetSingleTexelAlignment),
+                      effective(limits.storageTexelBufferOffsetAlignmentBytes,
+                                limits.storageTexelBufferOffsetSingleTexelAlignment));
+}
+
 std::string Device::GetDriverName() const {
     return vk::GetDriverName(properties.driver);
 }
@@ -1580,6 +1594,12 @@ bool Device::GetSuitability(bool requires_swapchain) {
         properties.subgroup_size_control.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
         SetNext(next, properties.subgroup_size_control);
+    }
+    if (instance_version >= VK_API_VERSION_1_3 ||
+        features.texel_buffer_alignment.texelBufferAlignment) {
+        properties.texel_buffer_alignment.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES;
+        SetNext(next, properties.texel_buffer_alignment);
     }
     if (extensions.transform_feedback) {
         properties.transform_feedback.sType =
@@ -2526,6 +2546,80 @@ void Device::ShutdownGPULogging() {
     if (GPU::Logging::GPULogger::GetInstance().IsInitialized()) {
         GPU::Logging::GPULogger::GetInstance().Shutdown();
     }
+}
+
+std::vector<PhysicalDeviceSummary> SummarizePhysicalDevices(
+    const vk::InstanceDispatch& dld, std::span<const VkPhysicalDevice> devices) {
+    std::vector<PhysicalDeviceSummary> summaries;
+    summaries.reserve(devices.size());
+    for (const VkPhysicalDevice handle : devices) {
+        const vk::PhysicalDevice physical(handle, dld);
+        const VkPhysicalDeviceProperties properties = physical.GetProperties();
+        PhysicalDeviceSummary summary;
+        summary.name = properties.deviceName;
+        summary.type = properties.deviceType;
+        const VkPhysicalDeviceMemoryProperties memory =
+            physical.GetMemoryProperties().memoryProperties;
+        for (u32 heap = 0; heap < memory.memoryHeapCount; ++heap) {
+            if ((memory.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+                summary.local_memory =
+                    (std::max)(summary.local_memory, u64{memory.memoryHeaps[heap].size});
+            }
+        }
+        summaries.push_back(std::move(summary));
+    }
+    return summaries;
+}
+
+PhysicalDevicePick PickPhysicalDevice(std::span<const PhysicalDeviceSummary> devices,
+                                      u32 saved_index, std::string_view saved_name) {
+    if (devices.empty()) {
+        return {0, "no device"};
+    }
+    const auto rank = [](VkPhysicalDeviceType type) {
+        switch (type) {
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+            return 3;
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+            return 2;
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+            return 1;
+        default:
+            return 0;
+        }
+    };
+    if (!saved_name.empty()) {
+        if (saved_index < devices.size() && devices[saved_index].name == saved_name) {
+            return {saved_index, "the saved choice"};
+        }
+        for (size_t i = 0; i < devices.size(); ++i) {
+            if (devices[i].name == saved_name) {
+                return {i, "the saved choice, found by name (the device order changed)"};
+            }
+        }
+    } else if (saved_index != 0 && saved_index < devices.size() &&
+               rank(devices[saved_index].type) > 0) {
+        return {saved_index, "the saved choice (index, from before names were saved)"};
+    }
+    size_t best = 0;
+    for (size_t i = 1; i < devices.size(); ++i) {
+        const int candidate = rank(devices[i].type);
+        const int current = rank(devices[best].type);
+        if (candidate > current ||
+            (candidate == current && devices[i].local_memory > devices[best].local_memory)) {
+            best = i;
+        }
+    }
+    if (!saved_name.empty()) {
+        return {best, "automatic (the saved card is not in this PC any more)"};
+    }
+    if (saved_index >= devices.size()) {
+        return {best, "automatic (the saved index is past the device list)"};
+    }
+    if (saved_index != 0 && rank(devices[saved_index].type) == 0) {
+        return {best, "automatic (the saved index is a software renderer)"};
+    }
+    return {best, "automatic (discrete card with the most video memory first)"};
 }
 
 } // namespace Vulkan

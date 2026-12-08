@@ -46,13 +46,11 @@ void AudioRenderer::Stop() {
         return;
     }
 
-    mailbox.Send(Direction::DSP, Message::Shutdown);
-    if (mailbox.Receive(Direction::Host) != Message::Shutdown) {
-        LOG_ERROR(Service_Audio, "Host Audio Renderer -- Failed to receive shutdown "
-                                 "message response from ADSP!");
-    }
     main_thread.request_stop();
     main_thread.join();
+
+    command_buffers = {};
+    mailbox.Reset();
 
     for (auto& stream : streams) {
         if (stream) {
@@ -69,8 +67,11 @@ void AudioRenderer::Signal() {
     Send(Direction::DSP, Message::Render);
 }
 
-void AudioRenderer::Wait() {
-    auto msg = Receive(Direction::Host);
+void AudioRenderer::Wait(std::stop_token stop_token) {
+    auto msg = mailbox.Receive(Direction::Host, stop_token);
+    if (stop_token.stop_requested()) {
+        return;
+    }
     if (msg != Message::RenderResponse) {
         LOG_ERROR(Service_Audio,
                   "Did not receive the expected render response from the AudioRenderer! Expected "
@@ -147,12 +148,11 @@ void AudioRenderer::Main(std::stop_token stop_token) {
     constexpr u64 max_process_time{2'304'000ULL};
 
     while (!stop_token.stop_requested()) {
-        auto msg{mailbox.Receive(Direction::DSP)};
-        switch (msg) {
-        case Message::Shutdown:
-            mailbox.Send(Direction::Host, Message::Shutdown);
+        auto msg{mailbox.Receive(Direction::DSP, stop_token)};
+        if (stop_token.stop_requested()) {
             return;
-
+        }
+        switch (msg) {
         case Message::Render: {
             if (system.IsShuttingDown()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));

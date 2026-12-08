@@ -129,6 +129,8 @@ private:
 
     bool is_save_needed{};
     bool user_save_file_read{};
+    bool user_save_file_locked{};
+    bool user_save_file_damaged{};
     std::array<ProfileInfo, MAX_USERS> profiles{};
     std::array<ProfileInfo, MAX_USERS> stored_opened_profiles{};
     std::size_t user_count{};

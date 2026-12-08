@@ -64,20 +64,34 @@ void SyncGlobalRegionFromCode(SystemRegionCode region_code) {
 Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System& system,
                               GetFirmwareVersionType type) {
     constexpr u64 FirmwareVersionSystemDataId = 0x0100000000000809;
+    constexpr u64 Switch2FirmwareVersionSystemDataId = 0x0400000000000809;
     auto& fsc = system.GetFileSystemController();
 
-    // Attempt to load version data from disk
-    const FileSys::RegisteredCache* bis_system{};
-    std::unique_ptr<FileSys::NCA> nca{};
-    FileSys::VirtualDir romfs{};
+    const auto* bis_system = fsc.GetSystemNANDContents();
+    const auto read_version_archive = [bis_system](u64 title_id) -> FileSys::VirtualDir {
+        const auto nca =
+            bis_system ? bis_system->GetEntry(title_id, FileSys::ContentRecordType::Data) : nullptr;
+        const auto nca_romfs = nca ? nca->GetRomFS() : nullptr;
+        return nca_romfs ? FileSys::ExtractRomFS(nca_romfs) : nullptr;
+    };
+    FirmwareVersionFormat version{};
+    const auto read_version = [&version](const FileSys::VirtualFile& file) {
+        return file && file->GetSize() == sizeof(version) &&
+               file->ReadObject(&version) == sizeof(version);
+    };
 
-    bis_system = fsc.GetSystemNANDContents();
-    if (bis_system) {
-        nca = bis_system->GetEntry(FirmwareVersionSystemDataId, FileSys::ContentRecordType::Data);
-    }
-    if (nca) {
-        if (auto nca_romfs = nca->GetRomFS(); nca_romfs) {
-            romfs = FileSys::ExtractRomFS(nca_romfs);
+    FileSys::VirtualDir romfs{};
+    for (const u64 title_id : {Switch2FirmwareVersionSystemDataId, FirmwareVersionSystemDataId}) {
+        const auto archive = read_version_archive(title_id);
+        if (!archive) {
+            continue;
+        }
+        if (read_version(archive->GetFile("file"))) {
+            romfs = archive;
+            break;
+        }
+        if (!romfs) {
+            romfs = archive;
         }
     }
     if (!romfs) {
@@ -97,13 +111,12 @@ Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System&
                                   FileSys::ResultInvalidArgument);
     }
 
-    auto data = ver_file->ReadAllBytes();
-    if (data.size() != sizeof(FirmwareVersionFormat)) {
+    if (!read_version(ver_file)) {
         return early_exit_failure("The system version file 'file' was not the correct size.",
                                   FileSys::ResultOutOfRange);
     }
 
-    std::memcpy(&out_firmware, data.data(), sizeof(FirmwareVersionFormat));
+    out_firmware = version;
 
     // If the command is GetFirmwareVersion (as opposed to GetFirmwareVersion2), hardware will
     // zero out the REVISION_MINOR field.

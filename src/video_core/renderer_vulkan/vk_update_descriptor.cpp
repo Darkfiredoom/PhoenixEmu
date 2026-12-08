@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <stdexcept>
 #include <variant>
 #include <boost/container/static_vector.hpp>
@@ -12,6 +13,7 @@
 #include "common/assert.h"
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/descriptor_payload_growth.h"
+#include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -32,12 +34,33 @@ UpdateDescriptorQueue::UpdateDescriptorQueue(const Device& device_, size_t frame
 
 UpdateDescriptorQueue::~UpdateDescriptorQueue() = default;
 
-void UpdateDescriptorQueue::TickFrame() {
+bool UpdateDescriptorQueue::AdvanceFrame(u64 current_tick, u64 submitted_tick) {
+    frame_end_tick[frame_index] = current_tick;
     if (++frame_index >= FRAMES_IN_FLIGHT) {
         frame_index = 0;
     }
+    const u64 needed = frame_end_tick[frame_index];
+    const bool needs_wait = needed != 0 && submitted_tick < needed;
+    if (needs_wait) {
+        static std::atomic<u64> waits{};
+        const u64 n = waits.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n <= 8 || (n & (n - 1)) == 0) {
+            LOG_WARNING(Render_Vulkan,
+                        "Descriptor payload frame reused before the worker recorded it (tick {} "
+                        "not submitted, {} submitted): waited for the worker ({} so far)",
+                        needed, submitted_tick, n);
+        }
+    }
     payload_start = payload.get() + frame_index * frame_payload_size;
     payload_cursor = payload_start;
+    return needs_wait;
+}
+
+void UpdateDescriptorQueue::TickFrame(Scheduler& scheduler) {
+    if (AdvanceFrame(scheduler.CurrentTick(),
+                     scheduler.GetMasterSemaphore().QueueSubmittedTick())) {
+        scheduler.WaitWorker();
+    }
 }
 
 /// Reserve one batch, growing drained host storage when possible, otherwise reusing it safely.

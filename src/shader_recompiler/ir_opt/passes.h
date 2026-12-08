@@ -9,8 +9,12 @@
 #include <span>
 #include <vector>
 
+#include <optional>
+#include <vector>
+
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ir/program.h"
+#include "shader_recompiler/object_pool.h"
 
 namespace Shader {
 struct HostTranslateInfo;
@@ -20,6 +24,17 @@ namespace Shader::Optimization {
 
 void CollectShaderInfoPass(Environment& env, IR::Program& program);
 void ConditionalBarrierPass(IR::Program& program);
+std::vector<IR::Inst*> DivergentBarriers(const IR::Program& program);
+constexpr u32 InactiveSharedBytes = 32;
+
+struct UniformBarrierPlan {
+    std::vector<size_t> forced_ifs;
+    std::vector<size_t> exit_ifs;
+    std::vector<size_t> forced_loops;
+};
+std::optional<UniformBarrierPlan> PlanUniformBarriers(const IR::Program& program);
+bool UniformBarrierPass(IR::Program& program, ObjectPool<IR::Block>& block_pool,
+                        ObjectPool<IR::Inst>& inst_pool, const UniformBarrierPlan& plan);
 void ConstantPropagationPass(Environment& env, IR::Program& program);
 void DeadCodeEliminationPass(IR::Program& program);
 void GeometryCompactionPass(IR::Program& program, const HostTranslateInfo& host_info);

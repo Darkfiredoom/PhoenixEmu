@@ -21,9 +21,13 @@ class IOFile;
 namespace FileSys {
 
 struct FileReference : public Common::IntrusiveListBaseNode<FileReference> {
+    std::string path;
+    std::optional<u64> size;
     std::shared_ptr<Common::FS::IOFile> file{};
     /// Path captured on the first write so eviction/close can report writeback errors.
     std::string write_path;
+    bool writable{};
+    bool detached{};
     bool pending_close_error{};
     bool wrote{};
 };
@@ -54,7 +58,12 @@ public:
 
 private:
     using ReferenceListType = Common::IntrusiveListBaseTraits<FileReference>::ListType;
-    std::map<std::string, std::weak_ptr<VfsFile>, std::less<>> cache;
+    struct CacheEntry {
+        std::weak_ptr<VfsFile> file;
+        FileReference* reference;
+    };
+    using FileCache = std::map<std::string, CacheEntry, std::less<>>;
+    FileCache cache;
     struct WritebackObserver {
         std::string path;
         std::weak_ptr<std::atomic_bool> failed;
@@ -69,9 +78,10 @@ private:
 
 private:
     friend class RealVfsFile;
-    std::unique_lock<std::mutex> RefreshReference(const std::string& path, OpenMode perms,
-                                                  FileReference& reference);
-    void DropReference(std::unique_ptr<FileReference>&& reference, const std::string& path);
+    /// Opens the host file of `reference` if it is closed: for reading, or with the write access
+    /// `perms` allows when `for_write` is set (an open read-only handle is replaced then).
+    void RefreshReferenceLocked(FileReference& reference, OpenMode perms, bool for_write = false);
+    void DropReference(FileReference& reference);
     void CloseFileLocked(FileReference& reference);
 
 private:
@@ -80,6 +90,11 @@ private:
                                   OpenMode perms = OpenMode::Read);
 
 private:
+    VirtualFile OpenFileLocked(const std::string& path, std::optional<u64> size, OpenMode perms);
+    bool RenameFileLocked(const std::string& old_path, const std::string& new_path);
+    Result DeleteFileWithResult(std::string_view path);
+    void DetachReferenceLocked(FileCache::iterator entry);
+    void CloseReferenceLocked(FileReference& reference);
     void EvictSingleReferenceLocked();
     void InsertReferenceIntoListLocked(FileReference& reference);
     void RemoveReferenceFromListLocked(FileReference& reference);
@@ -92,8 +107,7 @@ class RealVfsFile : public VfsFile {
 
 public:
     RealVfsFile(RealVfsFilesystem& base, std::unique_ptr<FileReference> reference,
-                const std::string& path, OpenMode perms = OpenMode::Read,
-                std::optional<u64> size = {});
+                OpenMode perms = OpenMode::Read);
     ~RealVfsFile() override;
 
     std::string GetName() const override;
@@ -108,12 +122,8 @@ public:
     bool Rename(std::string_view name) override;
 
 private:
-
     RealVfsFilesystem& base;
     std::unique_ptr<FileReference> reference;
-    // Only the path: a loose RomFS keeps one of these per file (title 1: 206k).
-    std::string path;
-    std::optional<u64> size;
     OpenMode perms;
 };
 
@@ -146,6 +156,7 @@ public:
     VirtualFile CreateFile(std::string_view name) override;
     bool DeleteSubdirectory(std::string_view name) override;
     bool DeleteFile(std::string_view name) override;
+    Result DeleteFileWithResult(std::string_view name) override;
     bool Rename(std::string_view name) override;
     std::string GetFullPath() const override;
     std::map<std::string, VfsEntryType, std::less<>> GetEntries() const override;

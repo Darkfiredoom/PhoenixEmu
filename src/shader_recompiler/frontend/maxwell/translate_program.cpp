@@ -363,6 +363,87 @@ void TightenOutputVertices(IR::Program& program) {
         program.output_vertices = (std::min)(program.output_vertices, num_emits);
     }
 }
+
+bool HasBarrier(const IR::Program& program) {
+    return std::ranges::any_of(program.blocks, [](const IR::Block* block) {
+        return std::ranges::any_of(block->Instructions(), [](const IR::Inst& inst) {
+            return inst.GetOpcode() == IR::Opcode::Barrier;
+        });
+    });
+}
+
+std::vector<IR::Inst*> Barriers(const IR::Program& program) {
+    std::vector<IR::Inst*> barriers;
+    for (const IR::AbstractSyntaxNode& node : program.syntax_list) {
+        if (node.type != IR::AbstractSyntaxNode::Type::Block) {
+            continue;
+        }
+        for (IR::Inst& inst : node.data.block->Instructions()) {
+            if (inst.GetOpcode() == IR::Opcode::Barrier) {
+                barriers.push_back(&inst);
+            }
+        }
+    }
+    return barriers;
+}
+
+void StripDivergentBarriers(const IR::Program* shadow, IR::Program& program) {
+    const std::vector<IR::Inst*> barriers{Barriers(program)};
+    const std::vector<IR::Inst*> shadow_barriers{shadow ? Barriers(*shadow)
+                                                        : std::vector<IR::Inst*>{}};
+    if (shadow_barriers.size() != barriers.size()) {
+        Optimization::ConditionalBarrierPass(program);
+        program.info.removed_divergent_barriers =
+            static_cast<u32>(barriers.size() - Barriers(program).size());
+        return;
+    }
+    const std::vector<IR::Inst*> divergent{Optimization::DivergentBarriers(*shadow)};
+    for (size_t index = 0; index < barriers.size(); ++index) {
+        if (std::ranges::find(divergent, shadow_barriers[index]) != divergent.end()) {
+            barriers[index]->ReplaceOpcode(IR::Opcode::Identity);
+            ++program.info.removed_divergent_barriers;
+        }
+    }
+}
+
+void KeepOrStripDivergentBarriers(const IR::Program* shadow, const HostTranslateInfo& host_info,
+                                  IR::Program& program) {
+    if (host_info.native_divergent_barriers) {
+        program.info.keeps_divergent_barriers = true;
+        return;
+    }
+    StripDivergentBarriers(shadow, program);
+}
+
+void MakeBarriersUniform(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
+                         Environment& env, Flow::CFG& cfg, const HostTranslateInfo& host_info,
+                         IR::Program& program) {
+    IR::Program shadow;
+    shadow.syntax_list = BuildASL(inst_pool, block_pool, env, cfg, host_info);
+    shadow.blocks = GenerateBlocks(shadow.syntax_list);
+    shadow.post_order_blocks = PostOrder(shadow.syntax_list.front());
+    shadow.stage = program.stage;
+    RemoveUnreachableBlocks(shadow);
+    if (shadow.syntax_list.size() != program.syntax_list.size()) {
+        KeepOrStripDivergentBarriers(nullptr, host_info, program);
+        return;
+    }
+    Optimization::SsaRewritePass(shadow);
+    Optimization::ConstantPropagationPass(env, shadow);
+    if (Optimization::DivergentBarriers(shadow).empty()) {
+        return;
+    }
+    const u32 shared_with_slot{((program.shared_memory_size + 15U) & ~15U) +
+                               Optimization::InactiveSharedBytes};
+    const std::optional plan{Optimization::PlanUniformBarriers(shadow)};
+    if (!plan || shared_with_slot > host_info.max_compute_shared_memory_size ||
+        !Optimization::UniformBarrierPass(program, block_pool, inst_pool, *plan)) {
+        KeepOrStripDivergentBarriers(&shadow, host_info, program);
+        return;
+    }
+    program.blocks = GenerateBlocks(program.syntax_list);
+    program.post_order_blocks = PostOrder(program.syntax_list.front());
+}
 } // Anonymous namespace
 
 IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
@@ -447,6 +528,8 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     }
     if (!normalized_host_info.support_conditional_barrier) {
         Optimization::ConditionalBarrierPass(program);
+    } else if (program.stage == Stage::Compute && HasBarrier(program)) {
+        MakeBarriersUniform(inst_pool, block_pool, env, cfg, normalized_host_info, program);
     }
     Optimization::SsaRewritePass(program);
 

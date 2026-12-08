@@ -634,6 +634,31 @@ void RewriteOpcodes(std::vector<u32>& code, std::span<const std::pair<u32, spv::
     }
 }
 
+void PatchArrayLengthInstructions(std::vector<u32>& code,
+                                  std::span<const EmitContext::ArrayLengthRewrite> rewrites) {
+    if (rewrites.empty()) {
+        return;
+    }
+    size_t offset = 5;
+    while (offset + 4 < code.size()) {
+        const u32 word_count{code[offset] >> 16};
+        const auto opcode{static_cast<spv::Op>(code[offset] & 0xFFFFu)};
+        if (word_count == 0) {
+            return;
+        }
+        if (word_count == 5 && opcode == spv::Op::OpUDiv) {
+            const auto it{std::ranges::find(rewrites, code[offset + 2],
+                                            &EmitContext::ArrayLengthRewrite::result_id)};
+            if (it != rewrites.end()) {
+                code[offset] = (5U << 16) | static_cast<u32>(spv::Op::OpArrayLength);
+                code[offset + 3] = it->structure_id;
+                code[offset + 4] = it->member_index;
+            }
+        }
+        offset += word_count;
+    }
+}
+
 // Replaces the OpStore markers of the mesh instructions Sirit cannot emit: OpStore(vertices,
 // primitives) becomes OpSetMeshOutputsEXT, and OpStore(x, y), OpStore(z, payload), OpReturn
 // becomes the OpEmitMeshTasksEXT terminator.
@@ -697,6 +722,7 @@ std::vector<u32> EmitSPIRV(const Profile& profile, const RuntimeInfo& runtime_in
     PatchPhiNodes(program, ctx);
     std::vector<u32> code{ctx.Assemble()};
     RewriteOpcodes(code, ctx.opcode_rewrites);
+    PatchArrayLengthInstructions(code, ctx.array_length_rewrites);
     PatchMeshInstructions(code, ctx);
     if (ctx.cooperative_hmma) {
         PatchCooperativeHmma(code, *ctx.cooperative_hmma);

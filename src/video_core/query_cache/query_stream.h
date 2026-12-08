@@ -111,6 +111,7 @@ public:
 
 protected:
     virtual QueryType* GetQuery(size_t query_id) override {
+        std::scoped_lock slots_lk(slots_guard);
         if (query_id < slot_queries.size()) {
             return &slot_queries[query_id];
         }
@@ -125,18 +126,21 @@ protected:
     template <typename... Args, typename = decltype(QueryType(std::declval<Args>()...))>
     size_t BuildQuery(Args&&... args) {
         std::scoped_lock lk(guard);
-        if (old_queries_head != old_queries.size()) {
-            size_t new_id = old_queries[old_queries_head++];
-            if (old_queries_head == old_queries.size()) {
-                old_queries.clear();
-                old_queries_head = 0;
+        {
+            std::scoped_lock slots_lk(slots_guard);
+            if (old_queries_head != old_queries.size()) {
+                size_t new_id = old_queries[old_queries_head++];
+                if (old_queries_head == old_queries.size()) {
+                    old_queries.clear();
+                    old_queries_head = 0;
+                }
+                new (&slot_queries[new_id]) QueryType(std::forward<Args>(args)...);
+                return new_id;
             }
-            new (&slot_queries[new_id]) QueryType(std::forward<Args>(args)...);
+            size_t new_id = slot_queries.size();
+            slot_queries.emplace_back(std::forward<Args>(args)...);
             return new_id;
         }
-        size_t new_id = slot_queries.size();
-        slot_queries.emplace_back(std::forward<Args>(args)...);
-        return new_id;
     }
 
     void ReleaseQuery(size_t query_id) {
@@ -154,6 +158,7 @@ protected:
     }
 
     std::mutex guard;
+    std::mutex slots_guard;
     /// Read by id on the fencing thread while BuildQuery appends (PopUnsyncedQueries, frees).
     StableSlots<QueryType> slot_queries;
     /// Free ids, oldest first from old_queries_head: MSVC's deque of size_t allocated a block

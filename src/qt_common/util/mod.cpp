@@ -10,7 +10,17 @@
 #include "qt_common/abstract/frontend.h"
 
 namespace QtCommon::Mod {
-QStringList GetModFolders(const QString& root, const QString& fallbackName) {
+static bool IsSafeModFolderName(const std::u16string& name) {
+#ifdef _WIN32
+    constexpr std::u16string_view forbidden = u"/\\:";
+#else
+    constexpr std::u16string_view forbidden = u"/\\";
+#endif
+    return !name.empty() && name != u"." && name != u".." &&
+           name.find_first_of(forbidden) == std::u16string::npos;
+}
+
+static QStringList GetModFoldersImpl(const QString& root, const QString& fallbackName) {
     namespace fs = std::filesystem;
 
     const auto std_root = root.toStdString();
@@ -51,6 +61,14 @@ QStringList GetModFolders(const QString& root, const QString& fallbackName) {
         if (name.isEmpty())
             return {};
 
+        const auto mod_name = name.toStdU16String();
+        if (!IsSafeModFolderName(mod_name)) {
+            QtCommon::Frontend::Critical(
+                tr("Mod Install Failed"),
+                tr("Mod name %1 cannot be used as a folder name.").arg(name));
+            return {};
+        }
+
         // if std_path is empty, frontend_common could not determine mod type and/or name.
         // so we have to prompt the user and set up the structure ourselves
         if (paths.empty()) {
@@ -86,7 +104,7 @@ QStringList GetModFolders(const QString& root, const QString& fallbackName) {
             }
 
             // now make a temp directory...
-            const auto mod_dir = fs::temp_directory_path() / "eden" / "mod" / name.toStdU16String();
+            const auto mod_dir = fs::temp_directory_path() / "eden" / "mod" / mod_name;
             const auto tmp = mod_dir / to_make;
             std::error_code ec;
             fs::remove_all(mod_dir, ec);
@@ -107,9 +125,16 @@ QStringList GetModFolders(const QString& root, const QString& fallbackName) {
             }
         } else {
             // Rename the existing mod folder.
-            const auto new_path = std_path.parent_path() / name.toStdU16String();
+            const auto new_path = std_path.parent_path() / mod_name;
             if (new_path != std_path) {
-                fs::remove_all(new_path);
+                std::error_code exists_ec;
+                if (fs::exists(fs::symlink_status(new_path, exists_ec))) {
+                    QtCommon::Frontend::Critical(
+                        tr("Mod Install Failed"),
+                        tr("A folder named %1 already exists.\nRename or remove it and try again.")
+                            .arg(QString::fromStdU16String(new_path.filename().u16string())));
+                    return {};
+                }
                 fs::rename(std_path, new_path);
             }
             std_path = new_path;
@@ -119,8 +144,19 @@ QStringList GetModFolders(const QString& root, const QString& fallbackName) {
     }
 }
 
+QStringList GetModFolders(const QString& root, const QString& fallbackName) {
+    try {
+        return GetModFoldersImpl(root, fallbackName);
+    } catch (const std::filesystem::filesystem_error& exception) {
+        QtCommon::Frontend::Critical(tr("Mod Install Failed"),
+                                     tr("Could not read the mod folder.\n%1")
+                                         .arg(QString::fromLocal8Bit(exception.what())));
+        return {};
+    }
+}
+
 // TODO(crueter): Make this a common extract_to_tmp func
-const QString ExtractMod(const QString& path) {
+static const QString ExtractModImpl(const QString& path) {
     namespace fs = std::filesystem;
     fs::path tmp{fs::temp_directory_path() / "eden" / "unzip_mod"};
     std::error_code ec;
@@ -145,6 +181,17 @@ const QString ExtractMod(const QString& path) {
     }
 
     return qCacheDir;
+}
+
+const QString ExtractMod(const QString& path) {
+    try {
+        return ExtractModImpl(path);
+    } catch (const std::filesystem::filesystem_error& exception) {
+        QtCommon::Frontend::Critical(tr("Mod Extract Failed"),
+                                     tr("Could not unpack the mod archive.\n%1")
+                                         .arg(QString::fromLocal8Bit(exception.what())));
+        return QString();
+    }
 }
 
 } // namespace QtCommon::Mod

@@ -122,6 +122,7 @@ struct Profile {
 
     /// Maxwell and earlier nVidia architectures have broken robust support
     bool has_broken_robust{};
+    bool has_broken_mesh_user_sgprs{};
     /// NVIDIA's Pascal-and-older compiler miscompiles accesses that call the non-inlined
     /// select_global_memory_buffer search: Ocarina's terrain and objects draw black, white or
     /// with holes (#2382, #2442). Every stage searches inline there, as task and mesh programs do.

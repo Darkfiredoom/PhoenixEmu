@@ -38,6 +38,10 @@ public:
         return gpu_tick.load(std::memory_order_acquire);
     }
 
+    [[nodiscard]] u64 QueueSubmittedTick() const noexcept {
+        return queue_submitted_tick.load(std::memory_order_acquire);
+    }
+
     /// Returns true when a tick has been hit by the GPU.
     [[nodiscard]] bool IsFree(u64 tick) const noexcept {
         return KnownGpuTick() >= tick;
@@ -86,6 +90,7 @@ private:
     /// On their own cache lines: the GPU thread reads current_tick several times a draw, while
     /// threads refreshing gpu_tick would otherwise make each of those reads miss.
     alignas(64) std::atomic<u64> gpu_tick{0};     ///< Current known GPU tick.
+    alignas(64) std::atomic<u64> queue_submitted_tick{0};
     alignas(64) std::atomic<u64> current_tick{1}; ///< Current logical tick.
     alignas(64) std::mutex wait_mutex;
     std::mutex free_mutex;

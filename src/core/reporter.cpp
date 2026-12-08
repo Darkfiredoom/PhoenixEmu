@@ -167,9 +167,7 @@ json GetHLERequestContextData(Service::HLERequestContext& ctx, Core::Memory::Mem
 
 namespace Core {
 
-Reporter::Reporter(System& system_) : system(system_) {
-    ClearFSAccessLog();
-}
+Reporter::Reporter(System& system_) : system(system_) {}
 
 Reporter::~Reporter() = default;
 
@@ -339,6 +337,7 @@ void Reporter::SaveFSAccessLog(std::string_view log_message) const {
     const auto access_log_path =
         Common::FS::GetEdenPath(Common::FS::EdenPath::SDMCDir) / "FsAccessLog.txt";
 
+    std::call_once(fs_access_log_cleared, [this] { ClearFSAccessLog(); });
     void(Common::FS::AppendStringToFile(access_log_path, Common::FS::FileType::TextFile,
                                         log_message));
 }

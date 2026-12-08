@@ -39,7 +39,8 @@ const fs::path GetDataDir(DataDir dir, const std::string &user_id)
 const std::string GetDataDirString(DataDir dir, const std::string &user_id)
 {
     auto dirString = GetDataDir(dir, user_id).string();
-    std::filesystem::create_directories(dirString);
+    std::error_code ec;
+    std::filesystem::create_directories(dirString, ec);
     return dirString;
 }
 
@@ -67,13 +68,18 @@ u64 DataDirSize(DataDir dir)
     fs::path data_dir = GetDataDir(dir);
     u64 size = 0;
 
-    if (!fs::exists(data_dir))
+    std::error_code ec;
+    if (!fs::exists(data_dir, ec) || ec) {
         return 0;
+    }
 
-    for (const auto &entry : fs::recursive_directory_iterator(data_dir)) {
-        if (!entry.is_directory()) {
-            size += entry.file_size();
+    for (fs::recursive_directory_iterator it{data_dir, ec}, end; !ec && it != end;
+         it.increment(ec)) {
+        const auto entry_size = it->file_size(ec);
+        if (!ec) {
+            size += entry_size;
         }
+        ec.clear();
     }
 
     return size;

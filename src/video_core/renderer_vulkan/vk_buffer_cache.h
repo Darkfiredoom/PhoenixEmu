@@ -54,6 +54,10 @@ public:
         return *buffer;
     }
 
+    [[nodiscard]] bool IsNull() const noexcept {
+        return is_null || !device;
+    }
+
     [[nodiscard]] VkDeviceAddress DeviceAddress() const noexcept {
         return device_address;
     }
@@ -343,28 +347,7 @@ public:
     }
 
     void BindTextureBuffer(Buffer& buffer, u32 offset, u32 size,
-                           VideoCore::Surface::PixelFormat format) {
-        // An unmapped texture buffer has no format; its view is the null buffer's anyway.
-        if (format == VideoCore::Surface::PixelFormat::Invalid) {
-            format = VideoCore::Surface::PixelFormat::R8_UNORM;
-        }
-        NoteCheckUse(buffer.Handle(), offset, size, UploadReorderCheck::Source::Texel);
-        if (guest_descriptor_queue.UsesDescriptorBuffer()) {
-            guest_descriptor_queue.AddTexelBuffer(VK_NULL_HANDLE, {}, buffer.DeviceAddress(),
-                                                  offset, size, TexelBufferFormat(format));
-            return;
-        }
-        if (buffer.Handle() == VK_NULL_HANDLE) {
-            guest_descriptor_queue.AddTexelBuffer(VK_NULL_HANDLE);
-            return;
-        }
-        const Buffer::TexelView view = buffer.View(offset, size, format);
-        if (view.handle != VK_NULL_HANDLE) {
-            guest_descriptor_queue.AddTexelBuffer(view.handle, view.stamp);
-        } else {
-            guest_descriptor_queue.RejectTexelBuffer();
-        }
-    }
+                           VideoCore::Surface::PixelFormat format);
 
     bool ShouldLimitDynamicStorageBuffers() const {
         return limit_dynamic_storage_buffers;
@@ -400,6 +383,7 @@ private:
 
     void ReserveNullBuffer();
     vk::Buffer CreateNullBuffer();
+    Buffer& NullTexelBuffer();
 
     const Device& device;
     MemoryAllocator& memory_allocator;
@@ -411,6 +395,7 @@ private:
     std::array<std::shared_ptr<QuadIndexBuffer>, 2> quad_strip_index_buffers;
 
     vk::Buffer null_buffer;
+    std::unique_ptr<Buffer> null_texel_buffer;
 
     std::unique_ptr<Uint8Pass> uint8_pass;
     std::unique_ptr<VertexRepackPass> vertex_repack_pass;

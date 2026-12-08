@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -151,6 +152,10 @@ enum class SystemResultStatus : u32 {
     ErrorMemoryAllocation = 0x10007, ///< Outside ErrorLoader plus the u16 loader result range
 };
 
+[[nodiscard]] constexpr bool ResumesAfterStall(bool paused, bool stop_requested) {
+    return !paused && !stop_requested;
+}
+
 class System {
 public:
     using CurrentBuildProcessID = std::array<u8, 0x20>;
@@ -202,6 +207,7 @@ public:
 
     std::unique_lock<std::mutex> StallApplication();
     void UnstallApplication();
+    [[nodiscard]] std::stop_token StopToken() const;
 
     void SetNVDECActive(bool is_nvdec_active);
     [[nodiscard]] bool GetNVDECActive();

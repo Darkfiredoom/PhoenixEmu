@@ -45,6 +45,7 @@ public:
     void CreateAndInsertByFrontendAppletParameters(std::unique_ptr<Process> process,
                                                    const FrontendAppletParameters& params);
     void RequestExit();
+    void DropPendingProcess();
     void OperationModeChanged();
 
 public:

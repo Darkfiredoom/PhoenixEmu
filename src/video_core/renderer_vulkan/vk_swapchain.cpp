@@ -244,7 +244,7 @@ bool Swapchain::Create(
     return true;
 }
 
-bool Swapchain::AcquireNextImage(bool may_flush) {
+bool Swapchain::AcquireNextImage(bool may_flush, u32 game_frame_presents) {
     const auto began = std::chrono::steady_clock::now();
     const VkResult result =
         frame_gen_swapchain
@@ -283,22 +283,26 @@ bool Swapchain::AcquireNextImage(bool may_flush) {
     // (60 fps menus with a 60 cap, not 30).
     const double per_frame =
         frame_gen_swapchain != VK_NULL_HANDLE && AmdFrameGen::GeneratingNow() ? 0.5 : 1.0;
-    const auto wait_with_frame_pacing = [this, may_flush, per_frame] {
+    const auto wait_with_frame_pacing = [this, may_flush, per_frame, game_frame_presents] {
     switch (Settings::values.frame_pacing_mode.GetValue()) {
     case Settings::FramePacingMode::Target_Auto:
         scheduler.Wait(resource_ticks[image_index], 0.0, may_flush);
         break;
     case Settings::FramePacingMode::Target_30:
-        scheduler.Wait(resource_ticks[image_index], 30.0 * per_frame, may_flush);
+        scheduler.Wait(resource_ticks[image_index], 30.0 * per_frame, may_flush,
+                       game_frame_presents);
         break;
     case Settings::FramePacingMode::Target_60:
-        scheduler.Wait(resource_ticks[image_index], 60.0 * per_frame, may_flush);
+        scheduler.Wait(resource_ticks[image_index], 60.0 * per_frame, may_flush,
+                       game_frame_presents);
         break;
     case Settings::FramePacingMode::Target_90:
-        scheduler.Wait(resource_ticks[image_index], 90.0 * per_frame, may_flush);
+        scheduler.Wait(resource_ticks[image_index], 90.0 * per_frame, may_flush,
+                       game_frame_presents);
         break;
     case Settings::FramePacingMode::Target_120:
-        scheduler.Wait(resource_ticks[image_index], 120.0 * per_frame, may_flush);
+        scheduler.Wait(resource_ticks[image_index], 120.0 * per_frame, may_flush,
+                       game_frame_presents);
         break;
     case Settings::FramePacingMode::Steady: {
         // The GPU first, unpaced; the time since the last frame was let go is then this frame's
@@ -310,7 +314,7 @@ bool Swapchain::AcquireNextImage(bool may_flush) {
                 std::chrono::duration<double, std::milli>(now - steady_last_release).count())) {
             LOG_INFO(Render_Vulkan, "Frame pacing (Steady): {:.0f} fps", steady_pace.TargetFps());
         }
-        scheduler.Wait(0, steady_pace.TargetFps() * per_frame, may_flush);
+        scheduler.Wait(0, steady_pace.TargetFps() * per_frame, may_flush, game_frame_presents);
         steady_last_release = std::chrono::steady_clock::now();
         break;
     }

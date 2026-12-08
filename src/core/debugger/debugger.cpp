@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <mutex>
 #include <utility>
 #include <type_traits>
@@ -81,11 +82,11 @@ namespace Core {
 
 class DebuggerImpl : public DebuggerBackend {
 public:
-    explicit DebuggerImpl(Core::System& system_, u16 port)
+    explicit DebuggerImpl(Core::System& system_, u16 port, bool loopback_only)
         : system{system_}
         , debug_process{system_.Kernel()}
     {
-        InitializeServer(port);
+        InitializeServer(port, loopback_only);
     }
 
     ~DebuggerImpl() override {
@@ -131,29 +132,41 @@ public:
         return state->active_thread.GetPointerUnsafe();
     }
 
+    u16 Port() const {
+        return listening_port;
+    }
+
 private:
-    void InitializeServer(u16 port) {
+    void InitializeServer(u16 port, bool loopback_only) {
         using boost::asio::ip::tcp;
 
         LOG_INFO(Debug_GDBStub, "Starting server on port {}...", port);
 
+        tcp::acceptor acceptor{io_context,
+                               tcp::endpoint{loopback_only ? boost::asio::ip::address_v4::loopback()
+                                                           : boost::asio::ip::address_v4::any(),
+                                             port}};
+        listening_port = acceptor.local_endpoint().port();
+
         // Run the connection thread.
-        connection_thread = std::jthread([&, port](std::stop_token stop_token) {
-            Common::SetCurrentThreadName("Debugger");
+        connection_thread = std::jthread(
+            [this, acceptor = std::move(acceptor)](std::stop_token stop_token) mutable {
+                Common::SetCurrentThreadName("Debugger");
 
-            try {
-                // Initialize the listening socket and accept a new client.
-                tcp::endpoint endpoint{boost::asio::ip::address_v4::any(), port};
-                tcp::acceptor acceptor{io_context, endpoint};
+                {
+                    auto listener = std::move(acceptor);
+                    try {
+                        AsyncAccept(listener,
+                                    [this](auto&& peer) { AcceptConnection(std::move(peer)); });
 
-                AsyncAccept(acceptor, [&](auto&& peer) { AcceptConnection(std::move(peer)); });
-
-                while (!stop_token.stop_requested() && io_context.run()) {
+                        while (!stop_token.stop_requested() && io_context.run()) {
+                        }
+                    } catch (const std::exception& ex) {
+                        LOG_CRITICAL(Debug_GDBStub, "Stopping server: {}", ex.what());
+                    }
                 }
-            } catch (const std::exception& ex) {
-                LOG_CRITICAL(Debug_GDBStub, "Stopping server: {}", ex.what());
-            }
-        });
+                listening_port = 0;
+            });
     }
 
     void AcceptConnection(boost::asio::ip::tcp::socket&& peer) {
@@ -346,6 +359,7 @@ private:
     std::unique_ptr<DebuggerFrontend> frontend;
 
     boost::asio::io_context io_context;
+    std::atomic<u16> listening_port{};
     std::jthread connection_thread;
     std::mutex connection_lock;
 
@@ -374,15 +388,19 @@ private:
     bool stopped{};
 };
 
-Debugger::Debugger(Core::System& system, u16 port) {
+Debugger::Debugger(Core::System& system, u16 port, bool loopback_only) {
     try {
-        impl = std::make_unique<DebuggerImpl>(system, port);
+        impl = std::make_unique<DebuggerImpl>(system, port, loopback_only);
     } catch (const std::exception& ex) {
         LOG_CRITICAL(Debug_GDBStub, "Failed to initialize debugger: {}", ex.what());
     }
 }
 
 Debugger::~Debugger() = default;
+
+u16 Debugger::Port() const {
+    return impl ? impl->Port() : 0;
+}
 
 bool Debugger::NotifyThreadStopped(Kernel::KThread* thread) {
     return impl && impl->SignalDebugger(SignalInfo{SignalType::Stopped, thread, nullptr});

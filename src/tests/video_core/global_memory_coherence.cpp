@@ -92,6 +92,28 @@ std::vector<std::vector<u32>> Instructions(const std::vector<u32>& code, u32 opc
     return result;
 }
 
+std::set<u32> ReturnedValueIds(const std::vector<u32>& code) {
+    std::set<u32> ids;
+    for (const auto& returned : Instructions(code, 254)) {
+        if (returned.size() == 1) {
+            ids.insert(returned[0]);
+        }
+    }
+    const auto phis = Instructions(code, 245);
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& phi : phis) {
+            if (phi.size() >= 4 && ids.contains(phi[1])) {
+                for (size_t i = 2; i < phi.size(); i += 2) {
+                    changed |= ids.insert(phi[i]).second;
+                }
+            }
+        }
+    }
+    return ids;
+}
+
 struct GlobalAtomicProgram : Program {
     explicit GlobalAtomicProgram(bool native, s64 displacement = 4, bool atomic = true) {
         TestEnvironment env{native};
@@ -468,15 +490,13 @@ TEST_CASE("Global atomic add preserves native candidate selection and atomic old
         for (const auto& op : Instructions(code, 71)) {
             if (op.size() == 3 && op[1] == 33) bindings[op[0]] = op[2];
         }
-        const auto returns = Instructions(code, 254);
+        const auto returned_ids = ReturnedValueIds(code);
         std::set<u32> atomic_bindings;
         for (const auto& op : atomics) {
             REQUIRE(op.size() == 6);
             CHECK(constants.at(op[3]) == 1);
             CHECK(constants.at(op[4]) == 0);
-            CHECK(std::ranges::any_of(returns, [&](const auto& returned) {
-                return returned.size() == 1 && returned[0] == op[1];
-            }));
+            CHECK(returned_ids.contains(op[1]));
             atomic_bindings.insert(bindings.at(pointer_bases.at(op[2])));
         }
         CHECK(atomic_bindings == (native ? std::set<u32>{2, 3, 4} : std::set<u32>{3, 4}));
@@ -505,12 +525,10 @@ TEST_CASE("Global unsigned atomic max routes buffers and returns the old value",
             const auto atomics = Instructions(code, 239);
             REQUIRE(atomics.size() == (native ? 3U : 2U));
             CHECK(Instructions(code, 234).empty());
-            const auto returns = Instructions(code, 254);
+            const auto returned_ids = ReturnedValueIds(code);
             for (const auto& atomic : atomics) {
                 REQUIRE(atomic.size() == 6);
-                CHECK(std::ranges::any_of(returns, [&](const auto& returned) {
-                    return returned.size() == 1 && returned[0] == atomic[1];
-                }));
+                CHECK(returned_ids.contains(atomic[1]));
             }
         }
     }
@@ -524,11 +542,9 @@ TEST_CASE("Global atomic routing works without descriptor aliases",
         const auto code = Backend::SPIRV::EmitSPIRV(fixture.profile, fixture.program);
         const auto atomics = Instructions(code, 234);
         REQUIRE(atomics.size() == (native ? 3U : 2U));
-        const auto returns = Instructions(code, 254);
+        const auto returned_ids = ReturnedValueIds(code);
         for (const auto& op : atomics) {
-            CHECK(std::ranges::any_of(returns, [&](const auto& returned) {
-                return returned.size() == 1 && returned[0] == op[1];
-            }));
+            CHECK(returned_ids.contains(op[1]));
         }
     }
 }

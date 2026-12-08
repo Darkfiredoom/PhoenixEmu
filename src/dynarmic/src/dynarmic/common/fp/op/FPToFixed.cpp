@@ -40,13 +40,12 @@ u64 FPToFixed(size_t ibits, FPT op, size_t fbits, bool unsigned_, FPCR fpcr, Rou
         return 0;
     }
 
-    if (sign && unsigned_) {
+    int exponent = value.exponent + static_cast<int>(fbits) - normalized_point_position;
+
+    if (sign && unsigned_ && exponent >= 0) {
         FPProcessException(FPExc::InvalidOp, fpcr, fpsr);
         return 0;
     }
-
-    // value *= 2.0^fbits and reshift the decimal point back to bit zero.
-    int exponent = value.exponent + static_cast<int>(fbits) - normalized_point_position;
 
     u64 int_result = sign ? Safe::Negate<u64>(value.mantissa) : static_cast<u64>(value.mantissa);
     const ResidualError error = ResidualErrorOnRightShift(int_result, -exponent);
@@ -77,8 +76,13 @@ u64 FPToFixed(size_t ibits, FPT op, size_t fbits, bool unsigned_, FPCR fpcr, Rou
         int_result++;
     }
 
+    if (sign && unsigned_) {
+        FPProcessException(int_result == 0 ? FPExc::Inexact : FPExc::InvalidOp, fpcr, fpsr);
+        return 0;
+    }
+
     // Detect Overflow
-    const int min_exponent_for_overflow = int(ibits) - int(mcl::bit::highest_set_bit(value.mantissa + (round_up ? Safe::LogicalShiftRight<u64>(1, exponent) : 0))) - (unsigned_ ? 0 : 1);
+    const int min_exponent_for_overflow = int(ibits) - int(mcl::bit::highest_set_bit(value.mantissa + (round_up && !sign ? Safe::LogicalShiftRight<u64>(1, exponent) : 0))) - (unsigned_ ? 0 : 1);
     if (exponent >= min_exponent_for_overflow) {
         // Positive overflow
         if (unsigned_ || !sign) {

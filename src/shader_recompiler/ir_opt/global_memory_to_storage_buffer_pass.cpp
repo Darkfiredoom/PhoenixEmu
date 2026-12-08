@@ -25,7 +25,11 @@
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 #include "shader_recompiler/frontend/ir/value.h"
 #include "shader_recompiler/host_translate_info.h"
+#include <limits>
+#include <span>
+
 #include "shader_recompiler/ir_opt/passes.h"
+#include "shader_recompiler/ir_opt/strongly_connected.h"
 #include "shader_recompiler/storage_write_extent.h"
 
 namespace Shader::Optimization {
@@ -63,6 +67,11 @@ using StorageInstVector = small_vector<StorageInst, 24>;
 using StorageWritesSet =
     flat_set<StorageBufferAddr, std::less<StorageBufferAddr>, small_vector<StorageBufferAddr, 16>>;
 
+struct PointerArray {
+    StorageBufferAddr first;
+    u32 stride;
+};
+
 struct StorageInfo {
     StorageBufferSet set;
     StorageInstVector to_replace;
@@ -83,6 +92,8 @@ struct StorageInfo {
     std::unordered_map<const IR::Inst*, small_vector<StorageBufferAddr, 4>> native_candidates;
     /// Native accesses whose candidates include slots of a dynamically indexed pointer array.
     std::unordered_set<const IR::Inst*> native_dynamic;
+    std::unordered_map<const IR::Inst*, small_vector<PointerArray, 2>> native_arrays;
+    small_vector<PointerArray, 2> written_arrays;
     /// A native access with several candidate pointers was left global.
     bool native_runtime_bounds{};
     /// Paired accesses bind the loaded pointers that compete with their pair; cleared when those
@@ -379,7 +390,12 @@ std::optional<LowAddrInfo> TrackLowAddress(IR::Inst* inst) {
         if (!imm_offset_value.IsImmediate()) {
             return std::nullopt;
         }
-        imm_offset = static_cast<s32>(static_cast<s64>(imm_offset_value.U64()));
+        const s64 offset{static_cast<s64>(imm_offset_value.U64())};
+        if (offset < s64{(std::numeric_limits<s32>::min)()} ||
+            offset > s64{(std::numeric_limits<s32>::max)()}) {
+            return std::nullopt;
+        }
+        imm_offset = static_cast<s32>(offset);
         const IR::U64 iadd_addr{addr_inst->Arg(0)};
         if (iadd_addr.IsImmediate()) {
             return std::nullopt;
@@ -457,27 +473,29 @@ std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias,
 /// pointer even when other constant buffer reads feed the computed offset
 std::optional<StorageBufferAddr> TrackAddend(const IR::Value& value) {
     std::optional<StorageBufferAddr> result;
-    bool ambiguous{};
-    const auto visit{[&](const auto& self, const IR::Value& term) -> void {
-        if (term.IsImmediate() || ambiguous) {
-            return;
+    small_vector<IR::Value, 16> pending{value};
+    while (!pending.empty()) {
+        const IR::Value term{pending.back()};
+        pending.pop_back();
+        if (term.IsImmediate()) {
+            continue;
         }
         const IR::Inst* const inst{term.InstRecursive()};
         if (inst->GetOpcode() == IR::Opcode::IAdd32) {
-            self(self, inst->Arg(0));
-            self(self, inst->Arg(1));
-            return;
+            pending.push_back(inst->Arg(1));
+            pending.push_back(inst->Arg(0));
+            continue;
         }
         if (inst->GetOpcode() != IR::Opcode::GetCbufU32 || !inst->Arg(0).IsImmediate() ||
             !inst->Arg(1).IsImmediate() || !Common::IsAligned(inst->Arg(1).U32(), 8)) {
-            return;
+            continue;
         }
-        const StorageBufferAddr found{.index = inst->Arg(0).U32(), .offset = inst->Arg(1).U32()};
-        ambiguous = result.has_value();
-        result = found;
-    }};
-    visit(visit, value);
-    return ambiguous ? std::nullopt : result;
+        if (result) {
+            return std::nullopt;
+        }
+        result = StorageBufferAddr{.index = inst->Arg(0).U32(), .offset = inst->Arg(1).U32()};
+    }
+    return result;
 }
 
 /// Returns the constant buffer word an instruction reads, including one half of a 64-bit read
@@ -1098,34 +1116,39 @@ std::optional<std::pair<u32, u32>> DynamicPointerSlots(const IR::Value& offset) 
 /// A stride of zero is a single slot.
 void CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u32>, 4>& slots,
                          std::unordered_set<const IR::Inst*>& visited) {
-    if (offset.IsImmediate()) {
-        if (std::ranges::find(slots, std::pair{offset.U32(), 0U}) == slots.end()) {
-            slots.emplace_back(offset.U32(), 0U);
+    small_vector<IR::Value, 16> pending{offset};
+    while (!pending.empty()) {
+        const IR::Value value{pending.back()};
+        pending.pop_back();
+        if (value.IsImmediate()) {
+            if (std::ranges::find(slots, std::pair{value.U32(), 0U}) == slots.end()) {
+                slots.emplace_back(value.U32(), 0U);
+            }
+            continue;
         }
-        return;
-    }
-    const IR::Inst* const inst{offset.InstRecursive()};
-    if (!visited.insert(inst).second) {
-        return;
-    }
-    if (const auto pattern{DynamicPointerSlots(offset)}) {
-        if (std::ranges::find(slots, *pattern) == slots.end()) {
-            slots.push_back(*pattern);
+        const IR::Inst* const inst{value.InstRecursive()};
+        if (!visited.insert(inst).second) {
+            continue;
         }
-        return;
-    }
-    switch (inst->GetOpcode()) {
-    case IR::Opcode::Phi:
-        for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
-            CollectPointerSlots(inst->Arg(arg), slots, visited);
+        if (const auto pattern{DynamicPointerSlots(value)}) {
+            if (std::ranges::find(slots, *pattern) == slots.end()) {
+                slots.push_back(*pattern);
+            }
+            continue;
         }
-        break;
-    case IR::Opcode::SelectU32:
-        CollectPointerSlots(inst->Arg(1), slots, visited);
-        CollectPointerSlots(inst->Arg(2), slots, visited);
-        break;
-    default:
-        break;
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::Phi:
+            for (size_t arg = inst->NumArgs(); arg-- > 0;) {
+                pending.push_back(inst->Arg(arg));
+            }
+            break;
+        case IR::Opcode::SelectU32:
+            pending.push_back(inst->Arg(2));
+            pending.push_back(inst->Arg(1));
+            break;
+        default:
+            break;
+        }
     }
 }
 
@@ -1157,6 +1180,10 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                 std::unordered_set<const IR::Inst*> slot_visited;
                 CollectPointerSlots(offset, slots, slot_visited);
                 for (const auto& [first, stride] : slots) {
+                    if (stride != 0) {
+                        info.native_arrays[low_addr.InstRecursive()].push_back(
+                            {.first{.index = index.U32(), .offset = first}, .stride = stride});
+                    }
                     for (u32 slot = 0; slot < (stride ? max_slots : 1U); ++slot) {
                         const StorageBufferAddr pointer{.index = index.U32(),
                                                         .offset = first + slot * stride};
@@ -1308,6 +1335,11 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                 std::unordered_set<const IR::Inst*> slot_visited;
                 CollectPointerSlots(holder->Arg(1), slots, slot_visited);
                 for (const auto& [first, stride] : slots) {
+                    if (stride != 0) {
+                        info.native_arrays[low_addr.InstRecursive()].push_back(
+                            {.first{.index = index, .offset = first, .indirect = indirect},
+                             .stride = stride});
+                    }
                     for (u32 slot = 0; slot < (stride ? max_slots : 1U); ++slot) {
                         const StorageBufferAddr pointer{
                             .index = index, .offset = first + slot * stride, .indirect = indirect};
@@ -1423,6 +1455,11 @@ bool CollectStorageBuffers(IR::Block& block, IR::Inst& inst, StorageInfo& info, 
                 accepted = true;
             }
             if (accepted) {
+                if (IsGlobalMemoryWrite(inst)) {
+                    const auto& arrays{info.native_arrays[start]};
+                    info.written_arrays.insert(info.written_arrays.end(), arrays.begin(),
+                                               arrays.end());
+                }
                 info.native_runtime_bounds = true;
                 return true;
             }
@@ -2140,6 +2177,15 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
                                       info.set.size(), max_ssbos);
     }
     program.info.native_global_bounds |= info.native_runtime_bounds;
+    for (const PointerArray& array : info.written_arrays) {
+        for (const StorageBufferAddr& buffer : info.set) {
+            if (buffer.index == array.first.index && buffer.indirect == array.first.indirect &&
+                buffer.offset >= array.first.offset &&
+                (buffer.offset - array.first.offset) % array.stride == 0) {
+                info.writes.insert(buffer);
+            }
+        }
+    }
     // Store extents, before the accesses are rebased (the analysis reads the guest addresses).
     // None while a store stays global: the backend routes it to the descriptor whose pointer is the
     // closest one at or below the address, which need not be one of the store's candidates.

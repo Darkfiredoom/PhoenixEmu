@@ -33,6 +33,9 @@ GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
 
     setEditTriggers(QAbstractItemView::NoEditTriggers);
     setContextMenuPolicy(Qt::CustomContextMenu);
+    setFrameShape(QFrame::NoFrame);
+    viewport()->setAutoFillBackground(false);
+    setStyleSheet(QStringLiteral("QListView{ background: transparent; border: none; }"));
 
     setSpacing(10);
     setWordWrap(true);
@@ -148,13 +151,26 @@ QRectF CartridgeIn(const QRect& card, int icon_size) {
 } // Anonymous namespace
 
 void GameGrid::paintEvent(QPaintEvent* event) {
-    if (GameCard::CurrentStyle() != GameCard::Style::Cartridge || model() == nullptr) {
+    const QRect area = viewport()->rect();
+    const bool is_cartridge = GameCard::CurrentStyle() == GameCard::Style::Cartridge;
+    if (!is_cartridge || model() == nullptr) {
+        QPainter painter{viewport()};
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QColor bg = PhoenixTheme::Recolor(QColor(0x11, 0x0D, 0x0A));
+        painter.fillRect(area, bg);
+        QRadialGradient glow{QPointF(area.left() + area.width() * 0.12, area.top()),
+                           std::max(area.width(), area.height()) * 0.55};
+        QColor ember_glow = PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F));
+        ember_glow.setAlpha(28);
+        glow.setColorAt(0.0, ember_glow);
+        glow.setColorAt(1.0, QColor(ember_glow.red(), ember_glow.green(), ember_glow.blue(), 0));
+        painter.fillRect(area, glow);
+        painter.end();
         QListView::paintEvent(event);
         return;
     }
     // The cartridges stand in a rack, as on the home Library: a dark panel with two screws,
     // a slot for each game with its name on a plate, the picked one lit with Play under it.
-    const QRect area = viewport()->rect();
     const int icon_size = static_cast<int>(GameCard::GridIconSize());
     const bool named = UISettings::values.show_game_name.GetValue();
     const QModelIndex current = currentIndex();

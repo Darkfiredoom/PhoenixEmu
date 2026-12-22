@@ -5995,6 +5995,14 @@ bool AccelerateDMA::BufferToImage(const Tegra::DMA::ImageCopy& copy_info,
     return DmaBufferImageCopy<true>(copy_info, buffer_operand, image_operand);
 }
 
+bool AccelerateDMA::UsesMaxwellGobLayout(GPUVAddr address, size_t size) {
+    return texture_cache.UsesMaxwellGobLayoutAt(address, size);
+}
+
+void AccelerateDMA::MarkNativeLayout(GPUVAddr address, size_t size) {
+    texture_cache.MarkNativeOrderAt(address, size);
+}
+
 void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
     auto& regs = maxwell3d->regs;
     auto& flags = maxwell3d->dirty.flags;
@@ -6222,24 +6230,37 @@ void RasterizerVulkan::UpdateOcarinaJitter() {
 }
 
 void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs) {
-    if (!state_tracker.TouchViewports()) {
+    const bool uses_rt_fallback = !regs.viewport_scale_offset_enabled &&
+                                  (regs.surface_clip.width == 0 || regs.surface_clip.height == 0);
+    const std::array<u32, 2> rt_extent{regs.rt[0].width, regs.rt[0].height};
+    const bool fallback_changed = uses_rt_fallback && rt_extent != unclipped_rt_extent;
+    if (!state_tracker.TouchViewports() && !fallback_changed) {
         return;
     }
+    unclipped_rt_extent = uses_rt_fallback ? rt_extent : std::array<u32, 2>{};
 
     maxwell3d->dirty.flags[Dirty::Scissors] = true;
 
+    const bool is_rescaling{texture_cache.IsRescaling()};
+    const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
     if (!regs.viewport_scale_offset_enabled) {
-        float x = static_cast<float>(regs.surface_clip.x);
-        float y = static_cast<float>(regs.surface_clip.y);
-        float width = (std::max)(1.0f, static_cast<float>(regs.surface_clip.width));
-        float height = (std::max)(1.0f, static_cast<float>(regs.surface_clip.height));
+        const bool clip_set = regs.surface_clip.width != 0 && regs.surface_clip.height != 0;
+        const float clip_width = static_cast<float>(clip_set ? u32{regs.surface_clip.width}
+                                                             : u32{regs.rt[0].width});
+        const float clip_height = static_cast<float>(clip_set ? u32{regs.surface_clip.height}
+                                                              : u32{regs.rt[0].height});
+        float x = static_cast<float>(regs.surface_clip.x) * scale;
+        float y = static_cast<float>(regs.surface_clip.y) * scale;
+        float width = (std::max)(1.0f, clip_width * scale);
+        float height = (std::max)(1.0f, clip_height * scale);
         if (regs.window_origin.mode != Maxwell::WindowOrigin::Mode::UpperLeft) {
             y += height;
             height = -height;
         }
+        // Pre-transformed passes (UI, bloom, post-processing) must not receive scene jitter.
         VkViewport viewport{
-            .x = x + oot_jitter_applied[0],
-            .y = y + oot_jitter_applied[1],
+            .x = x,
+            .y = y,
             .width = width,
             .height = height,
             .minDepth = 0.0f,
@@ -6254,8 +6275,6 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
         });
         return;
     }
-    const bool is_rescaling{texture_cache.IsRescaling()};
-    const float scale = is_rescaling ? Settings::values.resolution_info.up_factor : 1.0f;
     std::array viewport_list{
         GetViewportState(device, regs, 0, scale),  GetViewportState(device, regs, 1, scale),
         GetViewportState(device, regs, 2, scale),  GetViewportState(device, regs, 3, scale),
@@ -6283,13 +6302,25 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
     if (!state_tracker.TouchScissors()) {
         return;
     }
+    u32 up_scale = 1;
+    u32 down_shift = 0;
+    if (texture_cache.IsRescaling()) {
+        up_scale = Settings::values.resolution_info.up_scale;
+        down_shift = Settings::values.resolution_info.down_shift;
+    }
     if (!regs.viewport_scale_offset_enabled) {
-        u32 x = regs.surface_clip.x;
-        u32 y = regs.surface_clip.y;
-        u32 width = (std::max)(1u, static_cast<u32>(regs.surface_clip.width));
-        u32 height = (std::max)(1u, static_cast<u32>(regs.surface_clip.height));
+        const bool clip_set = regs.surface_clip.width != 0 && regs.surface_clip.height != 0;
+        const u32 clip_w = clip_set ? static_cast<u32>(regs.surface_clip.width)
+                                    : static_cast<u32>(regs.rt[0].width);
+        const u32 clip_h = clip_set ? static_cast<u32>(regs.surface_clip.height)
+                                    : static_cast<u32>(regs.rt[0].height);
+        const u32 x = (regs.surface_clip.x * up_scale) >> down_shift;
+        u32 y = (regs.surface_clip.y * up_scale) >> down_shift;
+        const u32 width = (std::max)(1u, (clip_w * up_scale) >> down_shift);
+        const u32 height = (std::max)(1u, (clip_h * up_scale) >> down_shift);
         if (regs.window_origin.mode != Maxwell::WindowOrigin::Mode::UpperLeft) {
-            y = regs.surface_clip.height - (y + height);
+            const u32 scaled_clip_h = (clip_h * up_scale) >> down_shift;
+            y = scaled_clip_h > y + height ? scaled_clip_h - (y + height) : 0u;
         }
         VkRect2D scissor{};
         scissor.offset.x = static_cast<int32_t>(x);
@@ -6304,12 +6335,6 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
             cmdbuf.SetScissor(0, scissors);
         });
         return;
-    }
-    u32 up_scale = 1;
-    u32 down_shift = 0;
-    if (texture_cache.IsRescaling()) {
-        up_scale = Settings::values.resolution_info.up_scale;
-        down_shift = Settings::values.resolution_info.down_shift;
     }
     const std::array scissor_list{
         GetScissorState(regs, 0, up_scale, down_shift),
@@ -6337,9 +6362,14 @@ void RasterizerVulkan::UpdateScissorsState(Tegra::Engines::Maxwell3D::Regs& regs
 }
 
 void RasterizerVulkan::UpdateDepthBias(Tegra::Engines::Maxwell3D::Regs& regs) {
-    if (!state_tracker.TouchDepthBias()) {
+    // The slope term is per pixel, so a rescaled viewport needs it scaled back to guest pixels.
+    const float slope_scale = texture_cache.IsRescaling()
+                                  ? Settings::values.resolution_info.up_factor
+                                  : 1.0f;
+    if (!state_tracker.TouchDepthBias() && slope_scale == depth_bias_slope_scale) {
         return;
     }
+    depth_bias_slope_scale = slope_scale;
     float units = regs.depth_bias / 2.0f;
     const bool is_d24 = regs.zeta.format == Tegra::DepthFormat::Z24_UNORM_S8_UINT ||
                         regs.zeta.format == Tegra::DepthFormat::X8Z24_UNORM ||
@@ -6364,7 +6394,8 @@ void RasterizerVulkan::UpdateDepthBias(Tegra::Engines::Maxwell3D::Regs& regs) {
     }
 
     scheduler.Record([constant = units, clamp = regs.depth_bias_clamp,
-                      factor = regs.slope_scale_depth_bias, this](vk::CommandBuffer cmdbuf) {
+                      factor = regs.slope_scale_depth_bias * slope_scale,
+                      this](vk::CommandBuffer cmdbuf) {
         if (device.IsExtDepthBiasControlSupported()) {
             static VkDepthBiasRepresentationInfoEXT bias_info{
                 .sType = VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT,
@@ -6959,11 +6990,12 @@ void RasterizerVulkan::UpdateStencilTestEnable(Tegra::Engines::Maxwell3D::Regs& 
 void RasterizerVulkan::UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs) {
     auto& dirty{maxwell3d->dirty.flags};
     bool record = dirty[Dirty::VertexInput] || dirty[VideoCommon::Dirty::VertexBuffers];
-    if (!record && !device.IsExtExtendedDynamicStateSupported()) {
-        // Without extended dynamic state the vertex buffer binds carry no strides: only the vertex
-        // input gives them to the host. A stride written alone raises only the vertex buffer flags,
-        // which the buffer cache consumed when it bound this draw's buffers (Pokopia's shadow
-        // casters differ only in stride, and were drawn with the stride of the caster before).
+    if (!record) {
+        // Dynamic vertex input pipelines omit VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT and
+        // BufferArena sets pass_strides=false for them, so vkCmdBindVertexBuffers2 carries no
+        // strides even when extended dynamic state is supported: only vkCmdSetVertexInputEXT gives
+        // the host the strides. A stride written alone raises only the vertex buffer flags, which
+        // the buffer cache consumed when it bound this draw's buffers.
         for (u32 streams = input_stride_streams; streams != 0; streams &= streams - 1) {
             const u32 stream = static_cast<u32>(std::countr_zero(streams));
             const u32 stride = buffer_cache_runtime.IsVertexRepacked(stream)

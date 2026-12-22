@@ -1400,6 +1400,9 @@ void Scheduler::EndRenderPass(std::source_location cause)
             return;
         }
         ++recording_epoch;
+        // Compute dispatches or internal passes between render passes may push constants with
+        // incompatible pipeline layouts, disturbing both graphics rescaling words and down_factor.
+        state.rescaling_defined = false;
         fragment_barrier.Reset();
         const u8 site_flags =
             static_cast<u8>(render_pass_has_stores ? RecordSite::PassHadStores : 0);

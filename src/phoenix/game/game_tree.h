@@ -28,6 +28,13 @@ signals:
     void ItemExpandedChanged(const QModelIndex& item);
     void FilterResultReady(int visible, int total);
 
+protected:
+    void paintEvent(QPaintEvent* event) override;
+
 private slots:
     void OnItemExpanded(const QModelIndex& item);
+
+private:
+    void ApplyPaperTheme();
+    u32 m_theme_generation{UINT32_MAX};
 };

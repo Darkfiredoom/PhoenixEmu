@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
 #include <iterator>
+#include <memory>
 #include <utility>
 #ifdef _WIN32
 #include <windows.h>

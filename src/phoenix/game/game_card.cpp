@@ -267,30 +267,46 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
 
-    constexpr int cardCornerRadius = 14;
+    const qreal cardCornerRadius = PhoenixTheme::Radius(16);
 
     const QRect cardRect = getCardRect(option, index);
 
-    // Cartridges sit in the grid's case (GameGrid paints its slots): no card panel behind them.
+    // Cartridges/Cases sit in their own frame: no Paper card panel behind them.
     const bool in_case = IsFramed(CurrentStyle());
-    QPalette palette = option.palette;
-    QColor backgroundColor = palette.window().color();
-    QColor borderColor = palette.dark().color();
-    QColor textColor = in_case ? QColor(0xF2, 0xEE, 0xE6) : palette.text().color();
+    const bool selected = (option.state & QStyle::State_Selected) != 0;
+    const bool hovered = (option.state & QStyle::State_MouseOver) != 0;
+    const QColor paperTop = PhoenixTheme::Recolor(
+        selected ? QColor(0x32, 0x24, 0x1A)
+                 : (hovered ? QColor(0x2B, 0x1F, 0x17) : QColor(0x22, 0x18, 0x12)));
+    const QColor paperBottom = PhoenixTheme::Recolor(
+        selected ? QColor(0x22, 0x18, 0x11)
+                 : (hovered ? QColor(0x1D, 0x15, 0x10) : QColor(0x17, 0x11, 0x0C)));
+    const QColor borderColor = PhoenixTheme::Recolor(QColor(0x3A, 0x2E, 0x25));
+    const QColor emberAccent = PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F));
+    QColor textColor = in_case ? QColor(0xF2, 0xEE, 0xE6) : QColor(0xF6, 0xEB, 0xDD);
 
-    // highlight on select or hover: an ember outline, as on the home view
-    QPen borderPen{borderColor, 1};
-    if (option.state & QStyle::State_Selected) {
-        backgroundColor = backgroundColor.lighter(125);
-        borderPen = QPen(PhoenixTheme::Recolor(EmberBase), 3);
-        textColor = PhoenixTheme::Recolor(CreamBase);
-    } else if (option.state & QStyle::State_MouseOver) {
-        backgroundColor = backgroundColor.lighter(120);
-        borderPen = QPen(PhoenixTheme::Recolor(EmberBase).darker(130), 1);
+    QPen borderPen{borderColor, 1.0};
+    if (selected) {
+        borderPen = QPen(PhoenixTheme::Recolor(EmberBase), 2.5);
+        textColor = PhoenixTheme::Readable(PhoenixTheme::Recolor(CreamBase), paperTop);
+    } else if (hovered) {
+        borderPen = QPen(QColor(emberAccent.red(), emberAccent.green(), emberAccent.blue(), 190),
+                         1.5);
     }
 
     if (!in_case) {
-        painter->setBrush(backgroundColor);
+        if (selected) {
+            QColor halo = PhoenixTheme::Recolor(EmberBase);
+            halo.setAlpha(38);
+            painter->setPen(QPen(halo, 4.0));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(QRectF(cardRect).adjusted(-1, -1, 1, 1),
+                                     cardCornerRadius + 1, cardCornerRadius + 1);
+        }
+        QLinearGradient cardFill{cardRect.topLeft(), cardRect.bottomLeft()};
+        cardFill.setColorAt(0.0, paperTop);
+        cardFill.setColorAt(1.0, paperBottom);
+        painter->setBrush(cardFill);
         painter->setPen(borderPen);
         painter->drawRoundedRect(cardRect, cardCornerRadius, cardCornerRadius);
     }
@@ -340,7 +356,6 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
         painter->restore();
         if (option.state & (QStyle::State_Selected | QStyle::State_MouseOver)) {
             // Picked out of its slot: an outline in the accent colour.
-            const bool selected = (option.state & QStyle::State_Selected) != 0;
             painter->setBrush(Qt::NoBrush);
             QColor ring = PhoenixTheme::Recolor(EmberBase);
             ring.setAlpha(selected ? 255 : 140);
@@ -356,16 +371,32 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
 
         painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
 
+        const qreal iconRadius = PhoenixTheme::Radius(12);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(QColor(0, 0, 0, 95));
+        painter->drawRoundedRect(iconRect.adjusted(2, 4, 2, 4), iconRadius, iconRadius);
+
         painter->save();
         QPainterPath clip_path;
-        clip_path.addRoundedRect(iconRect, cardCornerRadius, cardCornerRadius);
+        clip_path.addRoundedRect(iconRect, iconRadius, iconRadius);
         painter->setClipPath(clip_path);
         painter->drawPixmap(iconRect, icon_pixmap);
         painter->restore();
+        const bool is_switch2 = index.data(GameListItemPath::Switch2Role).toBool();
         if (style == Style::Badge) {
-            const QPixmap border = PlatformBorderPixmap(
-                index.data(GameListItemPath::Switch2Role).toBool(), iconRect.width(), dpr);
+            const QPixmap border = PlatformBorderPixmap(is_switch2, iconRect.width(), dpr);
             painter->drawPixmap(iconRect, border);
+        } else if (is_switch2 && iconRect.width() >= 48) {
+            const QRectF pill{iconRect.right() - 34.0, iconRect.top() + 5.0, 29.0, 16.0};
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(0xE6, 0x00, 0x12, 235));
+            painter->drawRoundedRect(pill, 4.0, 4.0);
+            QFont badgeFont = option.font;
+            badgeFont.setPixelSize(9);
+            badgeFont.setWeight(QFont::Black);
+            painter->setFont(badgeFont);
+            painter->setPen(Qt::white);
+            painter->drawText(pill, Qt::AlignCenter, QStringLiteral("NS2"));
         }
     } else {
         iconRect = {cardRect.left() + cardMargin, cardRect.top() + cardMargin,

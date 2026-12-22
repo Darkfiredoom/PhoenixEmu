@@ -777,8 +777,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             }
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
-        const auto cbuf_address{[&cbufs](u32 cbuf) -> GPUVAddr {
-            return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address : GPUVAddr{};
+        const auto cbuf_address{[&cbufs](u32 cbuf) -> VideoCommon::CbufBinding {
+            return cbuf < cbufs.size() && cbufs[cbuf].enabled
+                       ? VideoCommon::CbufBinding{cbufs[cbuf].address, cbufs[cbuf].size}
+                       : VideoCommon::CbufBinding{};
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
             if (desc.handle_program != ~0U) {
@@ -1231,9 +1233,10 @@ bool GraphicsPipeline::ComputedHandlesChanged() const {
         // As ConfigureImpl's read_handle computes it.
         const u32 value{VideoCommon::EvaluateTextureHandle(
             info, program, *gpu_memory,
-            [&](u32 cbuf) -> GPUVAddr {
-                return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
-                                                                  : GPUVAddr{};
+            [&](u32 cbuf) -> VideoCommon::CbufBinding {
+                return cbuf < cbufs.size() && cbufs[cbuf].enabled
+                           ? VideoCommon::CbufBinding{cbufs[cbuf].address, cbufs[cbuf].size}
+                           : VideoCommon::CbufBinding{};
             },
             device.GetStorageBufferAlignment())};
         if (value != handle.value) {

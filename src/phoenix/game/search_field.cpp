@@ -3,6 +3,7 @@
 
 #include "game/game_list.h"
 #include "game/search_field.h"
+#include "phoenix/util/phoenix_theme.h"
 
 #include <QIcon>
 #include <QKeyEvent>
@@ -124,10 +125,18 @@ GameListSearchField::GameListSearchField(GameList* parent) : QWidget{parent} {
     button_filter_close->setObjectName(QStringLiteral("GameSearchClose"));
     button_filter_close->setCursor(Qt::ArrowCursor);
     button_filter_close->setFixedSize(26, 26);
-    button_filter_close->setStyleSheet(
-        QStringLiteral("QToolButton{ border: none; border-radius: 13px; padding: 0px; "
-                       "color: palette(text); background: rgba(128, 128, 128, 50); }"
-                       "QToolButton:hover{ color: #FFFFFF; background: #E0452B; }"));
+    setAttribute(Qt::WA_StyledBackground, true);
+    setObjectName(QStringLiteral("GameSearchBar"));
+    setStyleSheet(PhoenixTheme::Transform(QStringLiteral(
+        "QWidget#GameSearchBar { background: #1C140F; border-top: 1px solid #3A2E25; "
+        "border-bottom: 1px solid #3A2E25; }"
+        "QLineEdit#GameSearchField { background: #120D0A; color: #F6EBDD; "
+        "border: 1px solid #3A2E25; border-radius: 14px; padding: 6px 12px; }"
+        "QLineEdit#GameSearchField:focus { border: 1px solid #FF5A1F; }"
+        "QLabel { color: #C9B9A8; font-weight: 600; padding: 0 6px; }"
+        "QToolButton#GameSearchClose { border: none; border-radius: 13px; padding: 0px; "
+        "color: #F6EBDD; background: rgba(255, 244, 218, 28); }"
+        "QToolButton#GameSearchClose:hover { color: #FFFFFF; background: #E0452B; }")));
     connect(button_filter_close, &QToolButton::clicked, parent, &GameList::OnFilterCloseClicked);
     layout_filter->setSpacing(10);
     layout_filter->addWidget(label_filter);

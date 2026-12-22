@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <unordered_map>

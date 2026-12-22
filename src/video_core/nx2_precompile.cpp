@@ -10,7 +10,9 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <ranges>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <system_error>
 #include <thread>

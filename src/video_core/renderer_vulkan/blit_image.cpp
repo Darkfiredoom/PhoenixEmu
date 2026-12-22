@@ -356,9 +356,9 @@ inline constexpr VkSamplerCreateInfo SAMPLER_CREATE_INFO{
     .magFilter = filter,
     .minFilter = filter,
     .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-    .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
-    .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
-    .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER,
+    .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+    .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+    .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
     .mipLodBias = 0.0f,
     .anisotropyEnable = VK_FALSE,
     .maxAnisotropy = 0.0f,
@@ -366,7 +366,7 @@ inline constexpr VkSamplerCreateInfo SAMPLER_CREATE_INFO{
     .compareOp = VK_COMPARE_OP_NEVER,
     .minLod = 0.0f,
     .maxLod = 0.0f,
-    .borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE,
+    .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
     .unnormalizedCoordinates = VK_TRUE,
 };
 

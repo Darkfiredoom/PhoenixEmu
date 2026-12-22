@@ -3,6 +3,7 @@
 
 #include "shader_recipe_dialog.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <QCoreApplication>

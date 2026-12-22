@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+
 #include "common/display_hdr.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -377,7 +379,20 @@ void PresentManager::PresentThread(std::stop_token token) {
             // before the queue lock goes out of scope. This way the swapchain
             // lock in WaitPresent is guaranteed to occur after here.
             void(std::exchange(lock, std::unique_lock{swapchain_mutex}));
-            CopyToSwapchain(frame);
+            try {
+                CopyToSwapchain(frame);
+            } catch (const vk::Exception& exception) {
+                LOG_ERROR(Render_Vulkan, "Present failed with {}, discarding frame",
+                          exception.what());
+                if (RecoverableAtPresent(exception.GetResult())) {
+                    swapchain.MarkSurfaceLost();
+                } else {
+                    swapchain.MarkOutdated();
+                }
+                // Only recycle the frame if discarding succeeds (signalling present_done);
+                // otherwise propagate so GetRenderFrame never deadlocks on an unsignalled fence.
+                DiscardFrame(frame);
+            }
 
             // Free the frame for reuse
             std::scoped_lock fl{free_mutex};

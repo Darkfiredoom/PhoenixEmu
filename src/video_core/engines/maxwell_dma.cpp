@@ -340,6 +340,8 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
     const GPUVAddr dst_address =
         reverse_rows ? dst_operand.address - row_distance : dst_operand.address;
 
+    // Before the read below, which can flush a GPU-written image and clear what this checks.
+    const bool src_native = NativeTilingAt(src_operand.address, src_size);
     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_read_buffer(
         memory_manager, src_operand.address, src_size, &read_buffer);
     Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::UnsafeReadCachedWrite>
@@ -347,8 +349,16 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
 
     UnswizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
                      x_offset, src_params.origin.y, x_elements, regs.line_count, block_height,
-                     block_depth, dst_operand.pitch, memory_manager.UsesNativeTiling(), 0,
+                     block_depth, dst_operand.pitch, src_native, 0,
                      reverse_rows, src_params.layer);
+}
+
+bool MaxwellDMA::NativeTilingAt(GPUVAddr address, size_t size) {
+    // An image the texture cache reads in the Maxwell GOB order (TotK's movie textures, which
+    // the game fills with pitch-to-block copies each frame) is written in that order too, and so
+    // is memory no image covers yet in a title whose hinted textures all take that order.
+    return memory_manager.UsesNativeTiling() &&
+           !rasterizer->AccessAccelerateDMA().UsesMaxwellGobLayout(address, size);
 }
 
 void MaxwellDMA::CopyPitchToBlockLinear() {
@@ -411,16 +421,24 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
     const GPUVAddr src_addr =
         reverse_rows ? src_operand.address - row_distance : src_operand.address;
     GPUVAddr dst_addr = regs.offset_out;
-    Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_read_buffer(
-        memory_manager, src_addr, src_size, &read_buffer);
-    Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
-        tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
+    const bool dst_native = NativeTilingAt(dst_addr, dst_size);
+    {
+        Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead>
+            tmp_read_buffer(memory_manager, src_addr, src_size, &read_buffer);
+        Tegra::Memory::GpuGuestMemoryScoped<u8,
+                                            Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
+            tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
 
-    //  If the input is linear and the output is tiled, swizzle the input and copy it over.
-    SwizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
-                   x_offset, dst_params.origin.y, x_elements, regs.line_count, block_height,
-                   block_depth, src_operand.pitch, memory_manager.UsesNativeTiling(), 0,
-                   reverse_rows, dst_params.layer);
+        //  If the input is linear and the output is tiled, swizzle the input and copy it over.
+        SwizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
+                       x_offset, dst_params.origin.y, x_elements, regs.line_count, block_height,
+                       block_depth, src_operand.pitch, dst_native, 0,
+                       reverse_rows, dst_params.layer);
+    }
+    if (dst_native) {
+        memory_manager.FlushCaching();
+        rasterizer->AccessAccelerateDMA().MarkNativeLayout(dst_addr, dst_size);
+    }
 }
 
 void MaxwellDMA::CopyBlockLinearToBlockLinear() {
@@ -466,20 +484,30 @@ void MaxwellDMA::CopyBlockLinearToBlockLinear() {
 
     intermediate_buffer.resize_destructive(mid_buffer_size);
 
-    Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead> tmp_read_buffer(
-        memory_manager, regs.offset_in, src_size, &read_buffer);
-    Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
-        tmp_write_buffer(memory_manager, regs.offset_out, dst_size, &write_buffer);
+    // Before the views below, which can flush GPU-written images and clear what this checks.
+    const bool src_native = NativeTilingAt(regs.offset_in, src_size);
+    const bool dst_native = NativeTilingAt(regs.offset_out, dst_size);
+    {
+        Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::SafeRead>
+            tmp_read_buffer(memory_manager, regs.offset_in, src_size, &read_buffer);
+        Tegra::Memory::GpuGuestMemoryScoped<u8,
+                                            Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
+            tmp_write_buffer(memory_manager, regs.offset_out, dst_size, &write_buffer);
 
-    UnswizzleSubrect(intermediate_buffer, tmp_read_buffer, bytes_per_pixel, src_width, src.height,
-                     src.depth, src_x_offset, src.origin.y, x_elements, regs.line_count,
-                     src.block_size.height, src.block_size.depth, pitch,
-                     memory_manager.UsesNativeTiling(), 0, false, src.layer);
+        UnswizzleSubrect(intermediate_buffer, tmp_read_buffer, bytes_per_pixel, src_width,
+                         src.height, src.depth, src_x_offset, src.origin.y, x_elements,
+                         regs.line_count, src.block_size.height, src.block_size.depth, pitch,
+                         src_native, 0, false, src.layer);
 
-    SwizzleSubrect(tmp_write_buffer, intermediate_buffer, bytes_per_pixel, dst_width, dst.height,
-                   dst.depth, dst_x_offset, dst.origin.y, x_elements, regs.line_count,
-                   dst.block_size.height, dst.block_size.depth, pitch,
-                   memory_manager.UsesNativeTiling(), 0, false, dst.layer);
+        SwizzleSubrect(tmp_write_buffer, intermediate_buffer, bytes_per_pixel, dst_width,
+                       dst.height, dst.depth, dst_x_offset, dst.origin.y, x_elements,
+                       regs.line_count, dst.block_size.height, dst.block_size.depth, pitch,
+                       dst_native, 0, false, dst.layer);
+    }
+    if (dst_native) {
+        memory_manager.FlushCaching();
+        rasterizer->AccessAccelerateDMA().MarkNativeLayout(regs.offset_out, dst_size);
+    }
 }
 
 void MaxwellDMA::ReleaseSemaphore() {

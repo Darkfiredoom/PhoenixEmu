@@ -77,6 +77,10 @@ public:
     bool BufferToImage(const Tegra::DMA::ImageCopy& copy_info, const Tegra::DMA::BufferOperand& src,
                        const Tegra::DMA::ImageOperand& dst) override;
 
+    bool UsesMaxwellGobLayout(GPUVAddr address, size_t size) override;
+
+    void MarkNativeLayout(GPUVAddr address, size_t size) override;
+
 private:
     template <bool IS_IMAGE_UPLOAD>
     bool DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
@@ -274,8 +278,8 @@ private:
     void UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs);
 
     /// The vertex stream strides the vertex input was last recorded with, and the streams its
-    /// attributes read: without extended dynamic state only the vertex input gives the host the
-    /// strides (UpdateVertexInput).
+    /// attributes read: dynamic vertex input pipelines omit binding-stride dynamic state, so
+    /// vkCmdSetVertexInputEXT is always the only place the host gets the strides (UpdateVertexInput).
     std::array<u32, Maxwell::NumVertexArrays> input_strides{};
     u32 input_stride_streams{};
 
@@ -620,6 +624,8 @@ private:
     u32 trace_captures{};
     u32 trace_capture_dropped{};
     u32 trace_failure_details{};
+    float depth_bias_slope_scale = 1.0f;
+    std::array<u32, 2> unclipped_rt_extent{};
 };
 
 } // namespace Vulkan

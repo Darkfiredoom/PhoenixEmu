@@ -143,6 +143,28 @@ public:
         ClearWaiting();
     }
 
+    /// Resets every per-session table when a new emulation session starts.
+    void Reset() {
+        Lose();
+        scheduler.Clear();
+        back_table.Clear();
+        releases.clear();
+        attempt_reads.clear();
+        late_reads.clear();
+        entry_position = 0;
+        entry_signals = 0;
+        check_wait_position = 0;
+        check_first_waiting = 0;
+        late_reads_read.clear();
+        late_checks.clear();
+        table_check_due = false;
+        checks.clear();
+        check_reads.clear();
+        table_checks = 0;
+        checks_pending = false;
+        checks_unvalued = false;
+    }
+
     [[nodiscard]] bool Synced() const {
         return synced;
     }

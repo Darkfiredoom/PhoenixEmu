@@ -145,6 +145,11 @@ public:
     void DestroySparse(u64 gpu_address, u64 size) {
         std::scoped_lock lk{mutex};
         sparse_regions.erase(gpu_address);
+        std::erase_if(mappings, [gpu_address, size](const Mapping& m) {
+            return m.gpu_address >= gpu_address &&
+                   m.gpu_address - gpu_address <= size &&
+                   m.size <= size - (m.gpu_address - gpu_address);
+        });
         for (auto& [owner, listener] : listeners) {
             if (listener.sparse) {
                 listener.sparse(gpu_address, size, false);
@@ -178,13 +183,13 @@ public:
                      ReleaseListener release_listener = {}, SparseListener sparse_listener = {},
                      BackListener back_listener = {}, TileListener tile_listener = {}) {
         std::scoped_lock lk{mutex};
-        for (const auto& m : mappings) {
-            listener(m.gpu_address, m.cpu_address, m.size);
-        }
         if (sparse_listener) {
             for (const auto& [gpu_address, size] : sparse_regions) {
                 sparse_listener(gpu_address, size, true);
             }
+        }
+        for (const auto& m : mappings) {
+            listener(m.gpu_address, m.cpu_address, m.size);
         }
         listeners.insert_or_assign(owner, Listeners{std::move(listener), std::move(unmap_listener),
                                                     std::move(release_listener),

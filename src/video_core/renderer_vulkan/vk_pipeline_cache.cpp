@@ -22,6 +22,7 @@
 #include <optional>
 #include <span>
 #include <thread>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 #include <bit>

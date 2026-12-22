@@ -3,17 +3,206 @@
 
 #include <QApplication>
 #include <QHeaderView>
+#include <QPainter>
+#include <QPainterPath>
 #include <QScroller>
 #include <QScrollerProperties>
+#include <QStyledItemDelegate>
 
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
 #include "qt_common/game_list/model.h"
 #include "phoenix/game/common.h"
 #include "phoenix/game/game_tree.h"
+#include "phoenix/util/phoenix_theme.h"
+
+namespace {
+
+class GameTreePaperDelegate final : public QStyledItemDelegate {
+public:
+    explicit GameTreePaperDelegate(QTreeView* view) : QStyledItemDelegate{view}, m_view{view} {}
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        QSize base = QStyledItemDelegate::sizeHint(option, index);
+        const bool is_folder = !index.parent().isValid();
+        base.setHeight(is_folder ? 40 : 58);
+        return base;
+    }
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        if (!index.isValid()) {
+            return;
+        }
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform);
+
+        const bool is_folder = !index.parent().isValid();
+        const bool selected = (option.state & QStyle::State_Selected) != 0;
+        const bool hovered = (option.state & QStyle::State_MouseOver) != 0;
+        const int col_count = index.model() ? index.model()->columnCount(index.parent()) : 1;
+        const bool first_col = index.column() == 0;
+        const bool last_col = index.column() == col_count - 1;
+
+        const QRectF row_rect = QRectF(option.rect).adjusted(first_col ? 8 : 0, 3, last_col ? -8 : 0, -3);
+        const qreal radius = PhoenixTheme::Radius(is_folder ? 10.0 : 12.0);
+
+        if (is_folder) {
+            const QColor top = PhoenixTheme::Recolor(hovered ? QColor(0x2B, 0x20, 0x18)
+                                                             : QColor(0x23, 0x1A, 0x13));
+            const QColor bottom = PhoenixTheme::Recolor(QColor(0x19, 0x12, 0x0D));
+            QLinearGradient grad{row_rect.topLeft(), row_rect.bottomLeft()};
+            grad.setColorAt(0.0, top);
+            grad.setColorAt(1.0, bottom);
+            painter->setPen(QPen(PhoenixTheme::Recolor(QColor(0x3A, 0x2E, 0x25)), 1.0));
+            painter->setBrush(grad);
+            painter->drawRoundedRect(row_rect, radius, radius);
+
+            if (first_col) {
+                const bool expanded = m_view->isExpanded(index);
+                const QPointF c{row_rect.left() + 18.0, row_rect.center().y()};
+                QPainterPath chev;
+                if (expanded) {
+                    chev.moveTo(c + QPointF(-4.5, -2.5));
+                    chev.lineTo(c + QPointF(0.0, 3.0));
+                    chev.lineTo(c + QPointF(4.5, -2.5));
+                } else {
+                    chev.moveTo(c + QPointF(-2.5, -4.5));
+                    chev.lineTo(c + QPointF(3.0, 0.0));
+                    chev.lineTo(c + QPointF(-2.5, 4.5));
+                }
+                painter->setPen(QPen(PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D)), 2.0,
+                                     Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                painter->setBrush(Qt::NoBrush);
+                painter->drawPath(chev);
+
+                QFont f = option.font;
+                f.setBold(true);
+                f.setPixelSize(13);
+                painter->setFont(f);
+                painter->setPen(QColor(0xF6, 0xEB, 0xDD));
+                const QString title = index.data(Qt::DisplayRole).toString();
+                painter->drawText(row_rect.adjusted(34, 0, -12, 0),
+                                  Qt::AlignVCenter | Qt::AlignLeft, title);
+            }
+            painter->restore();
+            return;
+        }
+
+        // Game row: warm Paper surface with rounded corners and ember selection bar.
+        const bool alt = (index.row() % 2) != 0;
+        const QColor fill = PhoenixTheme::Recolor(
+            selected ? QColor(0x31, 0x23, 0x19)
+                     : (hovered ? QColor(0x28, 0x1D, 0x15)
+                                : (alt ? QColor(0x1D, 0x15, 0x10) : QColor(0x18, 0x12, 0x0E))));
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(fill);
+        painter->drawRoundedRect(row_rect, radius, radius);
+
+        const QColor border = selected
+                                  ? PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D))
+                                  : (hovered ? PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F, 150))
+                                             : PhoenixTheme::Recolor(QColor(0x2E, 0x24, 0x1C)));
+        painter->setPen(QPen(border, selected ? 1.5 : 1.0));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRoundedRect(row_rect, radius, radius);
+
+        if (selected && first_col) {
+            const QRectF bar{row_rect.left() + 4.0, row_rect.top() + 10.0, 3.5,
+                             row_rect.height() - 20.0};
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F)));
+            painter->drawRoundedRect(bar, 1.75, 1.75);
+        }
+
+        if (first_col) {
+            const QPixmap icon = index.data(Qt::DecorationRole).value<QPixmap>();
+            qreal text_left = row_rect.left() + 16.0;
+            if (!icon.isNull()) {
+                const QRectF icon_rect{row_rect.left() + 14.0, row_rect.center().y() - 20.0,
+                                       40.0, 40.0};
+                QPainterPath clip;
+                clip.addRoundedRect(icon_rect, PhoenixTheme::Radius(8.0),
+                                    PhoenixTheme::Radius(8.0));
+                painter->save();
+                painter->setClipPath(clip);
+                painter->drawPixmap(icon_rect.toRect(), icon);
+                painter->restore();
+                text_left = icon_rect.right() + 12.0;
+            }
+            const bool is_switch2 = index.data(GameListItemPath::Switch2Role).toBool();
+            qreal right_pad = 12.0;
+            if (is_switch2 && row_rect.width() > 160.0) {
+                const QRectF pill{row_rect.right() - 42.0, row_rect.center().y() - 9.0, 30.0, 18.0};
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(QColor(0xE6, 0x00, 0x12, 230));
+                painter->drawRoundedRect(pill, 4.0, 4.0);
+                QFont bf = option.font;
+                bf.setPixelSize(9);
+                bf.setWeight(QFont::Black);
+                painter->setFont(bf);
+                painter->setPen(Qt::white);
+                painter->drawText(pill, Qt::AlignCenter, QStringLiteral("NS2"));
+                right_pad = 50.0;
+            }
+            const QStringList lines = index.data(Qt::DisplayRole).toString().split(QLatin1Char('\n'));
+            const QString title = lines.isEmpty() ? QString{} : lines.first();
+            const QString subtitle = lines.size() > 1 ? lines.mid(1).join(QStringLiteral("  ·  "))
+                                                      : QString{};
+            QFont tf = option.font;
+            tf.setBold(true);
+            tf.setPixelSize(13);
+            painter->setFont(tf);
+            painter->setPen(selected ? PhoenixTheme::Readable(QColor(0xFF, 0xF4, 0xDA), fill)
+                                     : QColor(0xF6, 0xEB, 0xDD));
+            const QRectF text_rect{text_left, row_rect.top() + 6.0,
+                                   std::max(10.0, row_rect.right() - right_pad - text_left),
+                                   row_rect.height() - 12.0};
+            if (subtitle.isEmpty()) {
+                painter->drawText(text_rect, Qt::AlignVCenter | Qt::AlignLeft,
+                                  painter->fontMetrics().elidedText(
+                                      title, Qt::ElideRight, qRound(text_rect.width())));
+            } else {
+                const QRectF top_r{text_rect.left(), text_rect.top(), text_rect.width(),
+                                   text_rect.height() * 0.54};
+                const QRectF bot_r{text_rect.left(), top_r.bottom(), text_rect.width(),
+                                   text_rect.height() * 0.46};
+                painter->drawText(top_r, Qt::AlignBottom | Qt::AlignLeft,
+                                  painter->fontMetrics().elidedText(
+                                      title, Qt::ElideRight, qRound(top_r.width())));
+                QFont sf = option.font;
+                sf.setPixelSize(11);
+                painter->setFont(sf);
+                painter->setPen(QColor(0xC9, 0xB9, 0xA8));
+                painter->drawText(bot_r, Qt::AlignTop | Qt::AlignLeft,
+                                  painter->fontMetrics().elidedText(
+                                      subtitle, Qt::ElideRight, qRound(bot_r.width())));
+            }
+        } else {
+            QFont mf = option.font;
+            mf.setPixelSize(12);
+            painter->setFont(mf);
+            painter->setPen(selected ? QColor(0xF6, 0xEB, 0xDD) : QColor(0xC9, 0xB9, 0xA8));
+            const QString text = index.data(Qt::DisplayRole).toString();
+            painter->drawText(row_rect.adjusted(10, 0, -10, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                              painter->fontMetrics().elidedText(
+                                  text, Qt::ElideRight, qRound(row_rect.width() - 20)));
+        }
+        painter->restore();
+    }
+
+private:
+    QTreeView* m_view;
+};
+
+} // namespace
 
 GameTree::GameTree(QWidget* parent) : QTreeView{parent} {
-    setAlternatingRowColors(true);
+    setAlternatingRowColors(false);
+    setRootIsDecorated(false);
+    setUniformRowHeights(false);
+    setIndentation(16);
     setSelectionMode(QHeaderView::SingleSelection);
     setSelectionBehavior(QHeaderView::SelectRows);
     setVerticalScrollMode(QHeaderView::ScrollPerPixel);
@@ -22,10 +211,45 @@ GameTree::GameTree(QWidget* parent) : QTreeView{parent} {
     setEditTriggers(QHeaderView::NoEditTriggers);
     setContextMenuPolicy(Qt::CustomContextMenu);
     setAttribute(Qt::WA_AcceptTouchEvents, true);
-    setStyleSheet(QStringLiteral("QTreeView{ border: none; }"));
+    setFrameShape(QFrame::NoFrame);
+    viewport()->setAutoFillBackground(false);
+    setItemDelegate(new GameTreePaperDelegate(this));
+    ApplyPaperTheme();
 
     connect(this, &QTreeView::expanded, this, &GameTree::OnItemExpanded);
     connect(this, &QTreeView::collapsed, this, &GameTree::OnItemExpanded);
+}
+
+void GameTree::ApplyPaperTheme() {
+    m_theme_generation = PhoenixTheme::Generation();
+    setStyleSheet(PhoenixTheme::Transform(QStringLiteral(
+        "QTreeView { background: #110D0A; border: none; outline: 0; padding: 6px 4px; }"
+        "QTreeView::item { border: none; background: transparent; }"
+        "QHeaderView::section { background: #1B140F; color: #C9B9A8; font-weight: 700; "
+        "font-size: 11px; padding: 7px 12px; border: none; border-bottom: 1px solid #3A2E25; }"
+        "QHeaderView::section:hover { color: #FFF4DA; background: #241B14; }"
+        "QScrollBar:vertical { background: transparent; width: 10px; margin: 4px 2px; }"
+        "QScrollBar::handle:vertical { background: rgba(255, 200, 61, 80); border-radius: 4px; min-height: 28px; }"
+        "QScrollBar::handle:vertical:hover { background: rgba(255, 90, 31, 180); }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }")));
+}
+
+void GameTree::paintEvent(QPaintEvent* event) {
+    if (m_theme_generation != PhoenixTheme::Generation()) {
+        ApplyPaperTheme();
+    }
+    QPainter painter{viewport()};
+    const QRect area = viewport()->rect();
+    painter.fillRect(area, PhoenixTheme::Recolor(QColor(0x11, 0x0D, 0x0A)));
+    QRadialGradient glow{QPointF(area.left() + area.width() * 0.12, area.top()),
+                       std::max(area.width(), area.height()) * 0.5};
+    QColor ember_glow = PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F));
+    ember_glow.setAlpha(24);
+    glow.setColorAt(0.0, ember_glow);
+    glow.setColorAt(1.0, QColor(ember_glow.red(), ember_glow.green(), ember_glow.blue(), 0));
+    painter.fillRect(area, glow);
+    painter.end();
+    QTreeView::paintEvent(event);
 }
 
 void GameTree::SetModel(GameListModel* model) {

@@ -460,11 +460,17 @@ private:
                 continue;
 
             constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
-            if (cache->pending_clear.load() || cache->block_of_code->SpaceRemaining() < MINIMUM_REMAINING_CODESIZE) {
+            auto& code = *cache->block_of_code;
+            // A full far region alone need not evict every core's blocks. Under the emit
+            // lock, fall back to inline stubs if the near region can still fit a whole block.
+            const bool space_low = code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE &&
+                                   !(conf.compact_block_exits &&
+                                     code.TryInlineFarCode(MINIMUM_REMAINING_CODESIZE));
+            if (cache->pending_clear.load() || space_low) {
                 if (cache->jit_states.size() > 1) {
                     // Other Jits may run the code: halt all, and clear once none runs.
                     cache->RequestClearLocked();
-                    return cache->block_of_code->GetReturnFromRunCodeAddress();
+                    return code.GetReturnFromRunCodeAddress();
                 }
                 // Immediately evacuate cache
                 cache->ClearLocked(conf.counters);
@@ -472,7 +478,7 @@ private:
                 jit_state.ResetRSB();
                 std::fill(fast_dispatch_table.begin(), fast_dispatch_table.end(), A64EmitX64::FastDispatchEntry{});
             }
-            cache->block_of_code->EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
+            code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
 
             if (conf.counters) {
                 ++conf.counters->blocks_compiled;

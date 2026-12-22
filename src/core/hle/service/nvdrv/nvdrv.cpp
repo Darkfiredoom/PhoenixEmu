@@ -30,7 +30,9 @@
 #include "core/hle/service/nvnflinger/nvnflinger.h"
 #include "core/hle/service/server_manager.h"
 #include "frontend_common/firmware_manager.h"
+#include "video_core/front_qmd.h"
 #include "video_core/gpu.h"
+#include "video_core/native_qmd.h"
 #include "video_core/nx2.h"
 
 namespace Service::Nvidia {
@@ -134,6 +136,8 @@ Module::Module(Core::System& system)
     Tegra::Nx2ClearSemaphoreRegions();
     Tegra::Nx2ClearSparseRegions();
     Tegra::Nx2ClearGpuWrittenPages();
+    Tegra::NativeQmdScheduler::ClearSharedStates();
+    VideoCommon::FrontQmdView::Get().Reset();
     Devices::g_nx2_driver = false;
     Tegra::g_nx2_ampere = false;
     Core::g_nx2_present_count = 0;

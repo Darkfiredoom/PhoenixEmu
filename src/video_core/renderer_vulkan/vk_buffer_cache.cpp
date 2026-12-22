@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstring>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <string>

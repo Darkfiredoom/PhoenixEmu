@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <optional>
+#include <ranges>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "shader_recompiler/frontend/ir/ir_emitter.h"

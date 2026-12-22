@@ -7,10 +7,12 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <numeric>
 #include <cstdlib>
 #include <limits>
 #include <map>
+#include <ranges>
 #include <vector>
 #include <tuple>
 #include <optional>
@@ -49,9 +51,46 @@
 namespace VideoCommon {
 
 inline constexpr u64 DkbProgramId = 0x040074A01BF12000ULL;
+inline constexpr u64 TotkNs2eProgramId = 0x0400F2C0115B6001ULL;
+inline constexpr u64 BotwNs2eProgramId = 0x04007EF00011E001ULL;
+inline constexpr u64 Mp4Ns2eProgramId = 0x040019A01E2F2001ULL;
+inline constexpr u64 Mk8DeluxeNs2ProgramId = 0x0400152000022000ULL;
+inline constexpr u64 PokemonScarletNs2ProgramId = 0x0400A3D008C5C000ULL;
+inline constexpr u64 SuperMarioOdysseyNs2ProgramId = 0x0400000000010000ULL;
 
 [[nodiscard]] inline bool UsesXenobladeLutLayout(u64 program_id) {
     return program_id == 0x0400E95004038001ULL || program_id == 0x0400FF500E34A001ULL;
+}
+
+/// The Zelda Switch 2 Editions (TotK, BotW) copy their Switch 1 files' texels into texture storage
+/// in the Maxwell GOB order across every single-sample block-linear format and mark their headers
+/// with load_store_hint.
+[[nodiscard]] inline bool IsZeldaSwitch2Title(u64 program_id) {
+    return program_id == TotkNs2eProgramId || program_id == BotwNs2eProgramId;
+}
+
+/// Switch 2 Editions whose hinted textures (header word 2 bit 24) upload Switch 1 texels in the
+/// Maxwell GOB order across every single-sample block-linear format.
+[[nodiscard]] inline bool UsesAllFormatHintedMaxwellGob(u64 program_id) {
+    return IsZeldaSwitch2Title(program_id) || program_id == Mp4Ns2eProgramId ||
+           program_id == Mk8DeluxeNs2ProgramId || program_id == PokemonScarletNs2ProgramId ||
+           program_id == SuperMarioOdysseyNs2ProgramId;
+}
+
+/// Titles whose hinted textures (header word 2 bit 24) hold texels in the Maxwell GOB order.
+[[nodiscard]] inline bool UsesHintedMaxwellGob(u64 program_id) {
+    return UsesXenobladeLutLayout(program_id) || UsesAllFormatHintedMaxwellGob(program_id);
+}
+
+/// Whether `image` still holds GPU-written native-order contents (not replaced by guest writes or
+/// remapped). Retained across GPU writebacks, which keep the bytes in the native GOB order.
+[[nodiscard]] inline bool HasNativeGpuWrittenLayout(const ImageBase& image) noexcept {
+    if (!image.info.native_tiling || !image.gpu_written ||
+        True(image.flags & (ImageFlagBits::Remapped | ImageFlagBits::GuestReplacedContents))) {
+        return false;
+    }
+    return False(image.flags & ImageFlagBits::CpuModified) || !image.dirty_ranges.empty() ||
+           !image.dirty_layers.empty();
 }
 
 /// EDEN_NATIVE_DRAW_DIAGNOSTICS is read once: getenv scans the whole environment block on Windows.
@@ -667,7 +706,12 @@ void TextureCache<P>::MarkStale(const ImageBase& image) {
 }
 
 template <class P>
-void TextureCache<P>::ClearStale(DAddr addr, size_t size) {
+void TextureCache<P>::ClearStale(DAddr addr, size_t size, bool clear_native_order) {
+    if (clear_native_order && !native_order_pages.Empty()) {
+        native_order_pages.Clear(addr, size, [this](DAddr run_addr, u64 run_size) {
+            device_memory.UpdatePagesCachedCount(run_addr, run_size, -1);
+        });
+    }
     if (stale_page_count == 0 || size == 0) {
         return;
     }
@@ -704,25 +748,26 @@ void TextureCache<P>::ClearStale(DAddr addr, size_t size) {
 
 template <class P>
 void TextureCache<P>::ClearStaleImage(const ImageBase& image) {
-    if (stale_page_count == 0) {
+    const bool clear_native_order = !image.info.native_tiling;
+    if (stale_page_count == 0 && (!clear_native_order || native_order_pages.Empty())) {
         return;
     }
     if (False(image.flags & ImageFlagBits::Sparse)) {
-        ClearStale(image.cpu_addr, image.guest_size_bytes);
+        ClearStale(image.cpu_addr, image.guest_size_bytes, clear_native_order);
         return;
     }
-    ClearStaleGpu(image.gpu_addr, image.guest_size_bytes);
+    ClearStaleGpu(image.gpu_addr, image.guest_size_bytes, clear_native_order);
 }
 
 template <class P>
-void TextureCache<P>::ClearStaleGpu(GPUVAddr gpu_addr, size_t size) {
-    if (stale_page_count == 0) {
+void TextureCache<P>::ClearStaleGpu(GPUVAddr gpu_addr, size_t size, bool clear_native_order) {
+    if (stale_page_count == 0 && (!clear_native_order || native_order_pages.Empty())) {
         return;
     }
     // Each piece is contiguous in device memory (GetSubmappedRange splits where it is not).
     for (const auto& [piece_addr, piece_size] : gpu_memory->GetSubmappedRange(gpu_addr, size)) {
         if (const auto device_addr = gpu_memory->GpuToCpuAddress(piece_addr)) {
-            ClearStale(*device_addr, piece_size);
+            ClearStale(*device_addr, piece_size, clear_native_order);
         }
     }
 }
@@ -1942,6 +1987,7 @@ void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
         }
         if (True(image.flags & ImageFlagBits::UnwrittenSparse)) {
             // Written at last: a backed image replaces it where it is used next.
+            image.gpu_written = false;
             image.flags |= ImageFlagBits::CpuModified | ImageFlagBits::Remapped;
             return;
         }
@@ -1953,6 +1999,7 @@ void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
             MarkLayersWritten(image, cpu_addr, size);
             return;
         }
+        image.gpu_written = false;
         if (True(image.flags & ImageFlagBits::CpuModified)) {
             return;
         }
@@ -2093,6 +2140,7 @@ void TextureCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t siz
     }
     for (const ImageId id : deleted_images) {
         Image& image = slot_images[id];
+        image.gpu_written = false;
         if (False(image.flags & ImageFlagBits::CpuModified)) {
             image.flags |= ImageFlagBits::CpuModified;
             if (True(image.flags & ImageFlagBits::Tracked)) {
@@ -2710,6 +2758,73 @@ bool TextureCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
         return true;
     });
     return is_modified;
+}
+
+template <class P>
+bool TextureCache<P>::UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size) {
+    const u64 current_program_id = Settings::GetCurrentProgramID();
+    if (!gpu_memory->UsesNativeTiling() || !UsesHintedMaxwellGob(current_program_id)) {
+        return false;
+    }
+    bool maxwell = false;
+    bool native = false;
+    bool native_written = false;
+    bool mapped = false;
+    for (const auto& [piece_addr, piece_size] :
+         gpu_memory->GetSubmappedRange(gpu_addr, (std::max<size_t>)(size, 1))) {
+        const auto cpu_addr = gpu_memory->GpuToCpuAddress(piece_addr);
+        if (!cpu_addr) {
+            continue;
+        }
+        mapped = true;
+        native_written |= native_order_pages.Any(*cpu_addr, piece_size);
+        ForEachImageInRegion(*cpu_addr, piece_size, [&](ImageId, ImageBase& image) {
+            if (image.info.maxwell_gob_layout) {
+                maxwell = true;
+            } else if (False(image.flags & (ImageFlagBits::CpuModified | ImageFlagBits::Remapped |
+                                            ImageFlagBits::GuestReplacedContents)) ||
+                       !image.dirty_ranges.empty() || !image.dirty_layers.empty()) {
+                native = true;
+                native_written |= HasNativeGpuWrittenLayout(image);
+            }
+            return native_written;
+        });
+        if (native_written) {
+            return false;
+        }
+    }
+    if (mapped && !maxwell && !native) {
+        // Titles whose hinted textures all take the Maxwell order write uncovered memory in the
+        // order its first hinted upload will read.
+        return UsesAllFormatHintedMaxwellGob(current_program_id);
+    }
+    return maxwell;
+}
+
+template <class P>
+void TextureCache<P>::MarkNativeOrderAt(GPUVAddr gpu_addr, size_t size) {
+    if (!gpu_memory->UsesNativeTiling() ||
+        !UsesAllFormatHintedMaxwellGob(Settings::GetCurrentProgramID())) {
+        return;
+    }
+    for (const auto& [piece_addr, piece_size] :
+         gpu_memory->GetSubmappedRange(gpu_addr, (std::max<size_t>)(size, 1))) {
+        const auto cpu_addr = gpu_memory->GpuToCpuAddress(piece_addr);
+        if (!cpu_addr) {
+            continue;
+        }
+        native_order_pages.Mark(*cpu_addr, piece_size, [this](DAddr addr, u64 run_size) {
+            page_filter.Mark(addr, run_size);
+            device_memory.UpdatePagesCachedCount(addr, run_size, 1);
+        });
+        ForEachImageInRegion(*cpu_addr, piece_size, [&](ImageId, ImageBase& image) {
+            if (image.info.maxwell_gob_layout &&
+                image.cpu_addr < *cpu_addr + piece_size && image.cpu_addr_end > *cpu_addr) {
+                InvalidateXenobladeGobViews(image);
+            }
+            return false;
+        });
+    }
 }
 
 template <class P>
@@ -3426,10 +3541,27 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config, bool& r
     const u64 layer_offset = u64{config.BaseLayer()} * info.layer_stride;
     const GPUVAddr image_gpu_addr = config.Address() - layer_offset;
     ImageId image_id{};
-    const bool xenoblade_gob =
-        native && UsesXenobladeLutLayout(Settings::GetCurrentProgramID()) &&
-        IsMaxwellGobUpload(info, config);
+    const u64 current_program_id = Settings::GetCurrentProgramID();
+    const bool any_format = UsesAllFormatHintedMaxwellGob(current_program_id);
+    bool xenoblade_gob =
+        native && UsesHintedMaxwellGob(current_program_id) && IsMaxwellGobUpload(info, config, any_format);
+    if (xenoblade_gob && any_format) {
+        const u64 size = (std::max)(CalculateGuestSizeInBytes(info), u64{1});
+        if (const std::optional<DAddr> cpu_addr = ImageCpuAddress(image_gpu_addr, size)) {
+            xenoblade_gob = !native_order_pages.Any(*cpu_addr, size);
+            ForEachImageInRegion(*cpu_addr, size, [&](ImageId, ImageBase& existing) {
+                if (HasNativeGpuWrittenLayout(existing)) {
+                    xenoblade_gob = false;
+                }
+                return !xenoblade_gob;
+            });
+            if (!xenoblade_gob) {
+                info.maxwell_gob_layout = false;
+            }
+        }
+    }
     if (xenoblade_gob) {
+        info.maxwell_gob_layout = false;
         if (const ImageId native_id = FindImage(info, image_gpu_addr, RelaxedOptions{}); native_id) {
             const ImageBase& image = slot_images[native_id];
             // Bytes the GPU wrote - a draw, a blit, a copy or a DMA - are in the layout it was
@@ -5059,6 +5191,14 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     // image made on those pages that does not copy all of it started without an upload. Only the
     // collector's drop loses the data (RunGarbageCollector marks it).
     VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
+    if (HasNativeGpuWrittenLayout(image) &&
+        False(image.flags & (ImageFlagBits::Sparse | ImageFlagBits::NonContiguous)) &&
+        UsesAllFormatHintedMaxwellGob(Settings::GetCurrentProgramID())) {
+        native_order_pages.Mark(image.cpu_addr, image.guest_size_bytes,
+                                [this](DAddr addr, u64 size) {
+                                    device_memory.UpdatePagesCachedCount(addr, size, 1);
+                                });
+    }
     // Drop every decode still queued for it, whatever IsDecoding says: an image re-decoded while
     // a decode was in flight has two, and the first to finish clears the flag. A decode left
     // behind was uploaded into the next image to take this slot (another texture's data: garbage
@@ -5326,16 +5466,23 @@ void TextureCache<P>::InvalidateXenobladeGobViews(ImageBase& image) {
 template <class P>
 void TextureCache<P>::MarkModification(ImageBase& image) noexcept {
     image.flags |= ImageFlagBits::GpuModified;
+    image.gpu_written = true;
     SetModificationTick(slot_images, image, ++modification_tick);
-    if (image.overlapping_images.empty() ||
-        !UsesXenobladeLutLayout(Settings::GetCurrentProgramID())) {
+    const u64 current_program_id = Settings::GetCurrentProgramID();
+    if (image.overlapping_images.empty() || !UsesHintedMaxwellGob(current_program_id)) {
         return;
     }
+    const bool all_format_gob = UsesAllFormatHintedMaxwellGob(current_program_id);
     for (ImageId other_id : image.overlapping_images) {
         ImageBase& other = slot_images[other_id];
-        if (image.info.native_tiling != other.info.native_tiling) {
-            InvalidateXenobladeGobViews(other);
+        if (image.info.native_tiling == other.info.native_tiling) {
+            continue;
         }
+        if (!all_format_gob && other.info.type != ImageType::e3D &&
+            (other.cpu_addr < image.cpu_addr || other.cpu_addr_end > image.cpu_addr_end)) {
+            continue;
+        }
+        InvalidateXenobladeGobViews(other);
     }
 }
 

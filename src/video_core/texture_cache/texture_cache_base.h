@@ -18,6 +18,7 @@
 // TODO: find out which don't require stable iters
 #include <unordered_map>
 #include "video_core/page_filter.h"
+#include "video_core/texture_cache/native_order_ranges.h"
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <vector>
@@ -454,6 +455,14 @@ public:
     [[nodiscard]] bool IsRegionGpuModified(DAddr addr, size_t size);
     bool PrepareBufferCopyToImage(GPUVAddr address, size_t size);
 
+    /// Return true when block-linear guest data in [gpu_addr, gpu_addr + size) belongs to an
+    /// image read in the Maxwell GOB order, and no image the GPU wrote in the native order is
+    /// there; a native GPU-written image anywhere in the range keeps the native order.
+    [[nodiscard]] bool UsesMaxwellGobLayoutAt(GPUVAddr gpu_addr, size_t size);
+
+    /// Mark `[gpu_addr, gpu_addr + size)` as holding native-order bytes after a software DMA write.
+    void MarkNativeOrderAt(GPUVAddr gpu_addr, size_t size);
+
     [[nodiscard]] bool IsRescaling() const noexcept;
 
     [[nodiscard]] bool IsRescaling(const ImageViewBase& image_view) const noexcept;
@@ -742,10 +751,10 @@ private:
     /// tracked, so CPU writes, unmaps and write-backs clear them. An image made entirely on marked
     /// pages starts without an upload: the upload would only copy stale bytes the GPU overwrites.
     void MarkStale(const ImageBase& image);
-    void ClearStale(DAddr addr, size_t size);
+    void ClearStale(DAddr addr, size_t size, bool clear_native_order = true);
     void ClearStaleImage(const ImageBase& image);
     /// Clears every device range [gpu_addr, gpu_addr + size) maps to.
-    void ClearStaleGpu(GPUVAddr gpu_addr, size_t size);
+    void ClearStaleGpu(GPUVAddr gpu_addr, size_t size, bool clear_native_order = true);
     [[nodiscard]] bool IsAllStale(DAddr addr, size_t size) const;
     void UpdateStaleTracking(u64 run_begin, u64 run_pages, s32 delta);
     // Off unless EDEN_NX2_TC_SKIP_STALE=1: in Ocarina of Time a skipped upload left the fog reading
@@ -759,6 +768,11 @@ private:
     static constexpr u64 STALE_PAGE_BITS = 12;
     std::vector<u64> stale_bits; ///< One bit per device page
     u64 stale_page_count{};
+    /// Zelda/MP4/MK8D NS2E: pages a deleted native image the GPU wrote leaves in the native GOB
+    /// order (written back) or stale. Kept tracked and cleared with stale_pages, so a CPU write
+    /// (the game's own texels, in the Maxwell order) ends it; while marked, hinted views and DMA
+    /// there keep the native order.
+    NativeOrderRanges native_order_pages;
     u64 tc_stale_skips{};        ///< Uploads skipped (last 600 frames)
     u64 tc_stale_skip_bytes{};
     u64 tc_stale_gpu_written{};  ///< Stale but buffer-written pages: uploaded after all

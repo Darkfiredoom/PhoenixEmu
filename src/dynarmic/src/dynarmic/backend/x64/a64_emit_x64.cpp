@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <exception>
+#include <optional>
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 #include "common/assert.h"

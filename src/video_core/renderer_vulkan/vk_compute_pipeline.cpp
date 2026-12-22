@@ -474,10 +474,10 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
     const auto& qmd{kepler_compute.launch_description};
     const auto& cbufs{qmd.const_buffer_config};
     const bool via_header_index{qmd.linked_tsc != 0};
-    const auto cbuf_address{[&](u32 cbuf) -> GPUVAddr {
+    const auto cbuf_address{[&](u32 cbuf) -> VideoCommon::CbufBinding {
         return cbuf < cbufs.size() && ((qmd.const_buffer_enable_mask >> cbuf) & 1) != 0
-                   ? cbufs[cbuf].Address()
-                   : GPUVAddr{};
+                   ? VideoCommon::CbufBinding{cbufs[cbuf].Address(), cbufs[cbuf].size.Value()}
+                   : VideoCommon::CbufBinding{};
     }};
     const auto read_handle{[&](const auto& desc, u32 index) {
         if (desc.handle_program != ~0U) {

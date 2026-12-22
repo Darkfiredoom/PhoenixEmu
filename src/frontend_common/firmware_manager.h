@@ -13,6 +13,7 @@
 #include <array>
 #include <core/hle/service/am/frontend/applet_mii_edit.h>
 #include <string>
+#include <vector>
 
 #include "core/hle/result.h"
 #include "core/hle/service/set/settings_types.h"

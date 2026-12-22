@@ -58,6 +58,7 @@ elseif (MSVC AND NOT CXX_CLANG AND ENABLE_LTO)
             ${NX_TZDB_BASE_DIR})
 else()
     message(STATUS "Downloading time zone data...")
+    # Fetches tzdb archive defined in cpmfile.json
     AddJsonPackage(tzdb)
 
     set(NX_TZDB_BASE_DIR "${nx_tzdb_SOURCE_DIR}")

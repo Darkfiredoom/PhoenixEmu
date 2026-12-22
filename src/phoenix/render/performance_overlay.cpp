@@ -135,8 +135,8 @@ void PerformanceOverlay::Relayout() {
                          label.horizontalAdvance(m_shader_detail)));
         }
         if (!m_upscale_text.isEmpty() || !m_frame_gen_text.isEmpty()) {
-            add(Cell::Kind::Status, std::max(value.horizontalAdvance(m_upscale_text),
-                                             value.horizontalAdvance(m_frame_gen_text)));
+            add(Cell::Kind::StatusInfo, std::max(value.horizontalAdvance(m_upscale_text),
+                                                 value.horizontalAdvance(m_frame_gen_text)));
         }
         if (ui.perf_overlay_memory.GetValue() && !m_ram_text.isEmpty()) {
             const int names = std::max(label.horizontalAdvance(tr("RAM")),
@@ -437,7 +437,7 @@ void PerformanceOverlay::paintEvent(QPaintEvent*) {
             painter.setPen(Dim);
             painter.drawText(cell.x, row2, m_shader_detail);
             break;
-        case Cell::Kind::Status: {
+        case Cell::Kind::StatusInfo: {
             painter.setFont(m_value);
             const bool both = !m_upscale_text.isEmpty() && !m_frame_gen_text.isEmpty();
             if (both) {

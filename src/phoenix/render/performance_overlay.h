@@ -58,7 +58,7 @@ private:
     };
 
     struct Cell {
-        enum class Kind { Fps, Frame, Graph, Shaders, Status, Memory };
+        enum class Kind { Fps, Frame, Graph, Shaders, StatusInfo, Memory };
         Kind kind;
         int x;
         int width;

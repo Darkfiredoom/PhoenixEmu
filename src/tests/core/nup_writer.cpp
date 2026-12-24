@@ -26,6 +26,7 @@
 #include "core/file_sys/vfs/vfs_real.h"
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/loader/nup.h"
+#include "tests/core/nup_spill_test.h"
 
 namespace {
 
@@ -381,11 +382,11 @@ TEST_CASE("NUP reads zstd members above the memory cache through a temporary fil
         }
         REQUIRE(file->Read(reinterpret_cast<u8*>(chunk.data()), 10, large.size()) == 0);
 
-        REQUIRE(std::distance(fs::directory_iterator(spill_dir), fs::directory_iterator{}) > 0);
+        REQUIRE(NupSpillTest::SpillBytes(spill_dir) > 0);
         REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
         REQUIRE(nup.VerifyIntegrity({}) == Loader::ResultStatus::Success);
     }
-    REQUIRE(std::distance(fs::directory_iterator(spill_dir), fs::directory_iterator{}) == 0);
+    REQUIRE(NupSpillTest::SpillBytes(spill_dir) == 0);
 }
 
 TEST_CASE("NUP rejects a TOC whose counts or offsets wrap", "[nup]") {

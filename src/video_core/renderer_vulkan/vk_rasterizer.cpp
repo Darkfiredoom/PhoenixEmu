@@ -6058,6 +6058,16 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         flags[Dirty::DepthBiasEnable] = true;
         flags[Dirty::PrimitiveRestartEnable] = true;
     }
+    // The topology is dynamic state, and a pipeline only fixes its class: with tessellation
+    // stages it must be a patch list, without them it must not be one. MakePipeline already
+    // corrects the static topology that way ("Patch topology not used with tessellation",
+    // as Ocarina of Time's terrain draws), but the guest's own topology was set here, over
+    // it: undefined behaviour that AMD's Windows driver tolerates and that hangs the GPU on
+    // RADV ("Illegal opcode in command stream", then a reset) when the first tessellated
+    // terrain is drawn.
+    const auto topology_vk = MaxwellToVK::PipelineTopology(
+        MaxwellToVK::PrimitiveTopology(device, topology),
+        pipeline != nullptr && !emulated_mesh && pipeline->HasTessellation());
 
     UpdateViewportsState(regs);
     UpdateScissorsState(regs);
@@ -6078,21 +6088,6 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
             UpdateDepthWriteEnable(regs);
             UpdateStencilTestEnable(regs);
         }
-        // The topology is dynamic state, and a pipeline only fixes its class: with tessellation
-        // stages it must be a patch list, without them it must not be one. MakePipeline already
-        // corrects the static topology that way ("Patch topology not used with tessellation",
-        // as Ocarina of Time's terrain draws), but the guest's own topology was set here, over
-        // it: undefined behaviour that AMD's Windows driver tolerates and that hangs the GPU on
-        // RADV ("Illegal opcode in command stream", then a reset) when the first tessellated
-        // terrain is drawn.
-        auto topology_vk = MaxwellToVK::PrimitiveTopology(device, topology);
-        if (pipeline != nullptr && !emulated_mesh) {
-            if (pipeline->HasTessellation()) {
-                topology_vk = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
-            } else if (topology_vk == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) {
-                topology_vk = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
-            }
-        }
         if (topology_changed || (!emulated_mesh && topology_vk != dynamic_topology)) {
             dynamic_topology = topology_vk;
             scheduler.Record([topology_vk](vk::CommandBuffer cmdbuf) {
@@ -6103,7 +6098,7 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
 
     if (device.IsExtExtendedDynamicState2Supported()) {
         if (!emulated_mesh) {
-            UpdatePrimitiveRestartEnable(regs);
+            UpdatePrimitiveRestartEnable(regs, topology_vk);
         }
         UpdateRasterizerDiscardEnable(regs);
         UpdateDepthBiasEnable(regs);
@@ -6616,7 +6611,8 @@ void RasterizerVulkan::UpdateDepthWriteEnable(Tegra::Engines::Maxwell3D::Regs& r
     });
 }
 
-void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
+void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::Regs& regs,
+                                                    VkPrimitiveTopology topology) {
     if (!state_tracker.TouchPrimitiveRestartEnable()) {
         return;
     }
@@ -6625,7 +6621,6 @@ void RasterizerVulkan::UpdatePrimitiveRestartEnable(Tegra::Engines::Maxwell3D::R
     if (device.IsMoltenVK()) {
         enable = true;
     } else if (enable) {
-        const auto topology = MaxwellToVK::PrimitiveTopology(device, maxwell3d->draw_manager.draw_state.topology);
         enable = IsPrimitiveRestartSupported(device, topology);
     }
 

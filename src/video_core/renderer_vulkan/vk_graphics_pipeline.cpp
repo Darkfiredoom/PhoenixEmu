@@ -402,8 +402,6 @@ GraphicsPipeline::GraphicsPipeline(
       descriptor_buffer_ring{descriptor_buffer_ring_}, spv_modules{std::move(stages)},
       worker_only_build{worker_thread && static_cast<bool>(emit_stages)},
       mesh_emulation{std::move(mesh_emulation_)} {
-    // Until MakePipeline knows which stages it has: from the programs of its key.
-    has_tessellation = key.unique_hashes[2] != 0 || key.unique_hashes[3] != 0;
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
@@ -422,6 +420,10 @@ GraphicsPipeline::GraphicsPipeline(
         num_image_elements += Shader::NumDescriptors(info->image_descriptors);
         num_descriptor_entries += NumDescriptorEntries(*info);
     }
+    // Until MakePipeline knows which stages it has: from the programs of its key. A task/mesh
+    // pipeline's mesh program sits in a tessellation slot, so it is not tessellation.
+    has_tessellation =
+        !IsMeshPipeline() && (key.unique_hashes[2] != 0 || key.unique_hashes[3] != 0);
     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
     selects_viewport = std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
         return info.stores[Shader::IR::Attribute::ViewportIndex] ||
@@ -1885,27 +1887,23 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass,
     if (!vertex_binding_divisors.empty()) {
         vertex_input_ci.pNext = &input_divisor_ci;
     }
-    const bool has_tess_stages = spv_modules[1] || spv_modules[2];
+    const bool has_tess_stages = !IsMeshPipeline() && (spv_modules[1] || spv_modules[2]);
     has_tessellation = has_tess_stages;
-    auto input_assembly_topology = MaxwellToVK::PrimitiveTopology(device, key.state.topology);
-    if (input_assembly_topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) {
-        if (!has_tess_stages) {
-            static std::atomic<bool> logged_points{};
-            if (!logged_points.exchange(true, std::memory_order_relaxed)) {
-                LOG_WARNING(Render_Vulkan, "Patch topology used without tessellation, using points");
-            }
-            input_assembly_topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+    const auto guest_topology = MaxwellToVK::PrimitiveTopology(device, key.state.topology);
+    const auto input_assembly_topology =
+        MaxwellToVK::PipelineTopology(guest_topology, has_tess_stages);
+    if (guest_topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && !has_tess_stages) {
+        static std::atomic<bool> logged_points{};
+        if (!logged_points.exchange(true, std::memory_order_relaxed)) {
+            LOG_WARNING(Render_Vulkan, "Patch topology used without tessellation, using points");
         }
-    } else {
-        if (has_tess_stages) {
-            // The Vulkan spec requires patch list IA topology be used with tessellation
-            // shader stages. Forcing it fixes a crash on some drivers
-            static std::atomic<bool> logged_patch{};
-            if (!logged_patch.exchange(true, std::memory_order_relaxed)) {
-                LOG_WARNING(Render_Vulkan,
-                            "Patch topology not used with tessellation, using patch list");
-            }
-            input_assembly_topology = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+    } else if (guest_topology != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && has_tess_stages) {
+        // The Vulkan spec requires patch list IA topology be used with tessellation
+        // shader stages. Forcing it fixes a crash on some drivers
+        static std::atomic<bool> logged_patch{};
+        if (!logged_patch.exchange(true, std::memory_order_relaxed)) {
+            LOG_WARNING(Render_Vulkan,
+                        "Patch topology not used with tessellation, using patch list");
         }
     }
     const VkPipelineInputAssemblyStateCreateInfo input_assembly_ci{

@@ -8,6 +8,7 @@ add_executable(tests
     test_environment.cpp
     common/addon_config.cpp
     video_core/vulkan_overlay_filter.cpp
+    video_core/vulkan_queue_families.cpp
     video_core/buffer_cache_ports.cpp
     video_core/unswizzle_workers.cpp
     video_core/aftermath_dump.cpp
@@ -75,6 +76,7 @@ add_executable(tests
     video_core/ampere_selevet_spills.cpp
     video_core/blit_dither.cpp
     video_core/maxwell_numeric.cpp
+    video_core/maxwell_bitfield.cpp
     video_core/maxwell_permute_lod.cpp
     video_core/submission_policy.cpp
     video_core/native_pending_policy.cpp

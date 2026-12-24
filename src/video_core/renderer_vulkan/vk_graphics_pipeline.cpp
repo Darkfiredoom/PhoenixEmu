@@ -1446,7 +1446,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     }
 
     if (scheduler.CurrentTick() != geometry_tick) {
-        const BufferArena::SideScope side;
+        [[maybe_unused]] const BufferArena::SideScope side;
         buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
         if (buffer_cache.any_buffer_uploaded) {
             buffer_cache.runtime.PostCopyBarrier();
@@ -1632,7 +1632,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     }
 
     if (scheduler.CurrentTick() != geometry_tick) {
-        const BufferArena::SideScope side;
+        [[maybe_unused]] const BufferArena::SideScope side;
         buffer_cache.BindHostGeometryBuffers(is_indexed, use_generated_indices);
         if (buffer_cache.any_buffer_uploaded) {
             buffer_cache.runtime.PostCopyBarrier();

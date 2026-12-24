@@ -170,6 +170,8 @@ signals:
     void CustomizeRequested();
     /// The home Library's list button: show the games as a list.
     void ListViewRequested();
+    /// The Grid/List chrome's covers, cases or cartridges button: show the games as a grid.
+    void GridViewRequested();
     /// The embedded Switch 2 HOME view's Exit: back to the Home view.
     void HomeViewRequested();
     /// The home Library's settings button.

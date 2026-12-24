@@ -119,6 +119,7 @@ GameListSearchField::GameListSearchField(GameList* parent) : QWidget{parent} {
         edit_filter->addAction(QIcon(glass), QLineEdit::LeadingPosition);
     }
     connect(edit_filter, &QLineEdit::textChanged, parent, &GameList::OnTextChanged);
+    connect(edit_filter, &QLineEdit::textChanged, this, &GameListSearchField::FilterTextChanged);
     label_filter_result = new QLabel;
     button_filter_close = new QToolButton(this);
     button_filter_close->setText(QString(QChar(0x2715)));

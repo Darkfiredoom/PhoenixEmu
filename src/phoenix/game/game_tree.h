@@ -6,6 +6,7 @@
 #include <QTreeView>
 
 class GameListModel;
+class PaperChrome;
 
 class GameTree : public QTreeView {
     Q_OBJECT
@@ -14,6 +15,7 @@ public:
     explicit GameTree(QWidget* parent = nullptr);
 
     void SetModel(GameListModel* model);
+    [[nodiscard]] PaperChrome* Chrome() const { return m_chrome; }
 
     QModelIndex GetFilterResult() const;
     int FilterClosedResultCount(GameListModel* model);
@@ -30,6 +32,8 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void updateGeometries() override;
 
 private slots:
     void OnItemExpanded(const QModelIndex& item);
@@ -37,4 +41,6 @@ private slots:
 private:
     void ApplyPaperTheme();
     u32 m_theme_generation{UINT32_MAX};
+    PaperChrome* m_chrome = nullptr;
+    bool m_updating_geometries = false;
 };

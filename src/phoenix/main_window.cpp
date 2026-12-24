@@ -2208,6 +2208,8 @@ void MainWindow::SetupCustomizeMenu() {
     connect(game_list, &GameList::CustomizeRequested, this, &MainWindow::ToggleCustomizePanel);
     connect(game_list, &GameList::ListViewRequested, this,
             [this] { SetGameListMode(Settings::GameListMode::TreeView); });
+    connect(game_list, &GameList::GridViewRequested, this,
+            [this] { SetGameListMode(Settings::GameListMode::GridView); });
     connect(game_list, &GameList::HomeViewRequested, this,
             [this] { SetGameListMode(Settings::GameListMode::CarouselView); });
     connect(game_list, &GameList::SettingsRequested, this, &MainWindow::OnConfigure);

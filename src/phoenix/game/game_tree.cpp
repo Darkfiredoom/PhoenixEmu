@@ -5,6 +5,7 @@
 #include <QHeaderView>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QScroller>
 #include <QScrollerProperties>
 #include <QStyledItemDelegate>
@@ -14,6 +15,7 @@
 #include "qt_common/game_list/model.h"
 #include "phoenix/game/common.h"
 #include "phoenix/game/game_tree.h"
+#include "phoenix/game/paper_chrome.h"
 #include "phoenix/util/phoenix_theme.h"
 
 namespace {
@@ -216,8 +218,33 @@ GameTree::GameTree(QWidget* parent) : QTreeView{parent} {
     setItemDelegate(new GameTreePaperDelegate(this));
     ApplyPaperTheme();
 
+    m_chrome = new PaperChrome(this, PaperChrome::Mode::List, this);
     connect(this, &QTreeView::expanded, this, &GameTree::OnItemExpanded);
     connect(this, &QTreeView::collapsed, this, &GameTree::OnItemExpanded);
+}
+
+void GameTree::updateGeometries() {
+    if (m_updating_geometries) {
+        return;
+    }
+    m_updating_geometries = true;
+    QTreeView::updateGeometries();
+    const int header_height = header() != nullptr ? header()->height() : 0;
+    setViewportMargins(0, header_height + PaperChrome::TopInset, 0, PaperChrome::BottomInset);
+    m_updating_geometries = false;
+    if (m_chrome != nullptr) {
+        m_chrome->SetTopY(header_height + 12);
+        m_chrome->Relayout();
+    }
+}
+
+void GameTree::resizeEvent(QResizeEvent* event) {
+    QTreeView::resizeEvent(event);
+    if (m_chrome != nullptr) {
+        const int header_height = header() != nullptr ? header()->height() : 0;
+        m_chrome->SetTopY(header_height + 12);
+        m_chrome->Relayout();
+    }
 }
 
 void GameTree::ApplyPaperTheme() {
@@ -238,6 +265,10 @@ void GameTree::paintEvent(QPaintEvent* event) {
     if (m_theme_generation != PhoenixTheme::Generation()) {
         ApplyPaperTheme();
     }
+    if (m_chrome != nullptr) {
+        m_chrome->SetSelectedGame(currentIndex());
+        m_chrome->Relayout();
+    }
     QPainter painter{viewport()};
     const QRect area = viewport()->rect();
     painter.fillRect(area, PhoenixTheme::Recolor(QColor(0x11, 0x0D, 0x0A)));
@@ -256,6 +287,15 @@ void GameTree::SetModel(GameListModel* model) {
     QTreeView::setModel(model);
     LoadInterfaceLayout();
     UpdateColumnVisibility(model);
+    connect(selectionModel(), &QItemSelectionModel::currentChanged, this,
+            [this](const QModelIndex& current) {
+                if (m_chrome != nullptr) {
+                    m_chrome->SetSelectedGame(current);
+                }
+            });
+    if (m_chrome != nullptr) {
+        m_chrome->SetSelectedGame(currentIndex());
+    }
 }
 
 void GameTree::OnItemExpanded(const QModelIndex& item) {
@@ -371,6 +411,23 @@ void GameTree::ApplyFilter(const QString& edit_filter_text, GameListModel* model
                 setRowHidden(j, folder_index, true);
             }
         }
+    }
+
+    // Return activates the current game, so don't leave it on one the search hid.
+    const QModelIndex current = currentIndex();
+    if (current.isValid() && isRowHidden(current.row(), current.parent())) {
+        QModelIndex first_shown;
+        for (int i = 1; i < model->rowCount() - 1 && !first_shown.isValid(); ++i) {
+            auto* folder = model->item(i, 0);
+            const QModelIndex folder_index = folder->index();
+            for (int j = 0; j < folder->rowCount(); ++j) {
+                if (!isRowHidden(j, folder_index)) {
+                    first_shown = folder->child(j, 0)->index();
+                    break;
+                }
+            }
+        }
+        setCurrentIndex(first_shown);
     }
 
     emit FilterResultReady(result_count, children_total);

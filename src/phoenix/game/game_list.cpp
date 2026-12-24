@@ -64,6 +64,7 @@
 #include "phoenix/game/game_grid.h"
 #include "phoenix/game/game_list.h"
 #include "phoenix/game/game_tree.h"
+#include "phoenix/game/paper_chrome.h"
 #include "phoenix/game/search_field.h"
 #include "phoenix/main_window.h"
 #include "phoenix/shader_warm_dialog.h"
@@ -170,6 +171,15 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
 
     search_field = new GameListSearchField(this);
     layout->addWidget(search_field);
+    connect(search_field, &GameListSearchField::FilterTextChanged, this,
+            [this](const QString& text) {
+                if (grid_view != nullptr && grid_view->Chrome() != nullptr) {
+                    grid_view->Chrome()->SetSearchText(text);
+                }
+                if (tree_view != nullptr && tree_view->Chrome() != nullptr) {
+                    tree_view->Chrome()->SetSearchText(text);
+                }
+            });
 
     controller_navigation = new ControllerNavigation(system.HIDCore(), this);
 
@@ -712,21 +722,23 @@ void GameList::SetupViews() {
     tree_view->SetModel(item_model);
     grid_view->SetModel(item_model);
     carousel_view->SetModel(item_model);
+    const auto open_game_settings = [this](const QModelIndex& game) {
+        emit OpenPerGameGeneralRequested(
+            game.data(GameListItemPath::FullPathRole).toString().toStdString());
+    };
+    const auto open_game_menu = [this](const QModelIndex& game, const QPoint& global_pos) {
+        QMenu menu;
+        AddGamePopup(menu, game.data(GameListItemPath::ProgramIdRole).toULongLong(),
+                     game.data(GameListItemPath::FullPathRole).toString().toStdString());
+        menu.exec(global_pos);
+    };
     connect(carousel_view, &GameCarousel::AddDirectoryRequested, this, &GameList::AddDirectory);
     connect(carousel_view, &GameCarousel::UserMenuRequested, this, &GameList::UserMenuRequested);
     connect(carousel_view, &GameCarousel::CustomizeRequested, this, &GameList::CustomizeRequested);
     connect(carousel_view, &GameCarousel::CaseOpenRequested, this, &GameList::OpenCase);
     connect(carousel_view, &GameCarousel::CartridgeOpenRequested, this, &GameList::OpenCartridge);
-    connect(carousel_view, &GameCarousel::GameSettingsRequested, this, [this](const QModelIndex& game) {
-        emit OpenPerGameGeneralRequested(game.data(GameListItemPath::FullPathRole).toString().toStdString());
-    });
-    connect(carousel_view, &GameCarousel::GameMenuRequested, this,
-            [this](const QModelIndex& game, const QPoint& global_pos) {
-                QMenu menu;
-                AddGamePopup(menu, game.data(GameListItemPath::ProgramIdRole).toULongLong(),
-                             game.data(GameListItemPath::FullPathRole).toString().toStdString());
-                menu.exec(global_pos);
-            });
+    connect(carousel_view, &GameCarousel::GameSettingsRequested, this, open_game_settings);
+    connect(carousel_view, &GameCarousel::GameMenuRequested, this, open_game_menu);
     connect(carousel_view, &GameCarousel::ListViewRequested, this, &GameList::ListViewRequested);
     connect(carousel_view, &GameCarousel::SettingsRequested, this, &GameList::SettingsRequested);
     // The Library has its search at the top: the bar under the games hides while it shows.
@@ -737,6 +749,29 @@ void GameList::SetupViews() {
     });
     connect(carousel_view, &GameCarousel::ControllersRequested, this,
             &GameList::ControllersRequested);
+
+    // The Grid and List views carry the same Paper chrome as the Home Library: wire its
+    // requests to the same actions.
+    const auto wire_chrome = [this, &open_game_settings, &open_game_menu](
+                                 PaperChrome* chrome, QAbstractItemView* view) {
+        connect(chrome, &PaperChrome::AddDirectoryRequested, this, &GameList::AddDirectory);
+        connect(chrome, &PaperChrome::UserMenuRequested, this, &GameList::UserMenuRequested);
+        connect(chrome, &PaperChrome::CustomizeRequested, this, &GameList::CustomizeRequested);
+        connect(chrome, &PaperChrome::ControllersRequested, this, &GameList::ControllersRequested);
+        connect(chrome, &PaperChrome::GameSettingsRequested, this, open_game_settings);
+        connect(chrome, &PaperChrome::GameMenuRequested, this, open_game_menu);
+        connect(chrome, &PaperChrome::ListViewRequested, this, &GameList::ListViewRequested);
+        connect(chrome, &PaperChrome::GridViewRequested, this, &GameList::GridViewRequested);
+        connect(chrome, &PaperChrome::SettingsRequested, this, &GameList::SettingsRequested);
+        connect(chrome, &PaperChrome::SearchTextChanged, this,
+                [this](const QString& text) { search_field->setFilterText(text); });
+        connect(chrome, &PaperChrome::PlayRequested, this,
+                [this](const QModelIndex& game) { ValidateEntry(game); });
+        connect(chrome, &PaperChrome::CardStyleChanged, view,
+                [view] { view->viewport()->update(); });
+    };
+    wire_chrome(grid_view->Chrome(), grid_view);
+    wire_chrome(tree_view->Chrome(), tree_view);
 
     // Switch 2 HOME View: the custom HOME Menu applet embedded as the game view.
     switch2_view = new QtHomeMenuDialog(system, item_model, this);
@@ -762,11 +797,23 @@ void GameList::SetControllerCount(int count) {
     if (carousel_view != nullptr) {
         carousel_view->SetControllerCount(count);
     }
+    if (grid_view != nullptr && grid_view->Chrome() != nullptr) {
+        grid_view->Chrome()->SetControllerCount(count);
+    }
+    if (tree_view != nullptr && tree_view->Chrome() != nullptr) {
+        tree_view->Chrome()->SetControllerCount(count);
+    }
 }
 
 void GameList::SetControllerSummary(const QString& summary) {
     if (carousel_view != nullptr) {
         carousel_view->SetControllerSummary(summary);
+    }
+    if (grid_view != nullptr && grid_view->Chrome() != nullptr) {
+        grid_view->Chrome()->SetControllerSummary(summary);
+    }
+    if (tree_view != nullptr && tree_view->Chrome() != nullptr) {
+        tree_view->Chrome()->SetControllerSummary(summary);
     }
 }
 
@@ -774,15 +821,38 @@ void GameList::SetSystemLine(const QString& line) {
     if (carousel_view != nullptr) {
         carousel_view->SetSystemLine(line);
     }
+    if (grid_view != nullptr && grid_view->Chrome() != nullptr) {
+        grid_view->Chrome()->SetSystemLine(line);
+    }
+    if (tree_view != nullptr && tree_view->Chrome() != nullptr) {
+        tree_view->Chrome()->SetSystemLine(line);
+    }
 }
 
 bool GameList::FocusLibrarySearch() {
-    return carousel_view != nullptr && m_currentView == carousel_view && carousel_view->FocusSearch();
+    if (m_currentView == carousel_view) {
+        return carousel_view != nullptr && carousel_view->FocusSearch();
+    }
+    if (m_currentView == grid_view) {
+        return grid_view != nullptr && grid_view->Chrome() != nullptr &&
+               grid_view->Chrome()->FocusSearch();
+    }
+    if (m_currentView == tree_view) {
+        return tree_view != nullptr && tree_view->Chrome() != nullptr &&
+               tree_view->Chrome()->FocusSearch();
+    }
+    return false;
 }
 
 void GameList::SetUserName(const QString& name) {
     if (carousel_view != nullptr) {
         carousel_view->SetUserName(name);
+    }
+    if (grid_view != nullptr && grid_view->Chrome() != nullptr) {
+        grid_view->Chrome()->SetUserName(name);
+    }
+    if (tree_view != nullptr && tree_view->Chrome() != nullptr) {
+        tree_view->Chrome()->SetUserName(name);
     }
 }
 
@@ -821,13 +891,24 @@ void GameList::ClearFilter() {
 }
 
 void GameList::SetFilterFocus() {
+    if (m_currentView == grid_view && grid_view->Chrome() != nullptr) {
+        grid_view->Chrome()->FocusSearch();
+        return;
+    }
+    if (m_currentView == tree_view && tree_view->Chrome() != nullptr) {
+        tree_view->Chrome()->FocusSearch();
+        return;
+    }
     if (item_model->rowCount() > 0) {
         search_field->setFocus();
     }
 }
 
 void GameList::SetFilterVisible(bool visibility) {
-    search_field->setVisible(visibility && game_list_mode != Settings::GameListMode::Switch2View);
+    const bool chrome_search = game_list_mode == Settings::GameListMode::GridView ||
+                               game_list_mode == Settings::GameListMode::TreeView;
+    search_field->setVisible(visibility && !chrome_search &&
+                             game_list_mode != Settings::GameListMode::Switch2View);
 }
 
 bool GameList::IsEmpty() const {
@@ -932,7 +1013,20 @@ void GameList::ResetViewMode() {
         switch2_view->setFocus();
     } else {
         layout->insertWidget(0, m_currentView);
-        search_field->setVisible(UISettings::values.show_filter_bar.GetValue());
+        // The Grid and List views have the Paper chrome's search pill at the top, as the
+        // Home Library does: the bar under the games hides there.
+        const bool chrome_search = mode == Settings::GameListMode::GridView ||
+                                   mode == Settings::GameListMode::TreeView;
+        search_field->setVisible(!chrome_search &&
+                                 UISettings::values.show_filter_bar.GetValue());
+    }
+    if (mode == Settings::GameListMode::GridView && grid_view->Chrome() != nullptr) {
+        grid_view->UpdateIconSize();
+        grid_view->Chrome()->SetSearchText(search_field->filterText());
+        grid_view->Chrome()->SetSelectedGame(grid_view->currentIndex());
+    } else if (mode == Settings::GameListMode::TreeView && tree_view->Chrome() != nullptr) {
+        tree_view->Chrome()->SetSearchText(search_field->filterText());
+        tree_view->Chrome()->SetSelectedGame(tree_view->currentIndex());
     }
     emit SelectedGameChanged(m_currentView->selectionModel() != nullptr
                                  ? m_currentView->selectionModel()->currentIndex()

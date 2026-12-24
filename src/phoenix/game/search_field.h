@@ -26,6 +26,10 @@ public:
     /// Sets the filter's text (the home Library's search pill), filtering as typing does.
     void setFilterText(const QString& text);
 
+signals:
+    /// The filter's text changed (typing, clearing, or a search pill setting it).
+    void FilterTextChanged(const QString& text);
+
 private:
     void changeEvent(QEvent*) override;
     void RetranslateUI();

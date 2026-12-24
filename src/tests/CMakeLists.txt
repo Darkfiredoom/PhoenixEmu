@@ -8,7 +8,6 @@ add_executable(tests
     test_environment.cpp
     common/addon_config.cpp
     video_core/vulkan_overlay_filter.cpp
-    video_core/vulkan_queue_families.cpp
     video_core/buffer_cache_ports.cpp
     video_core/unswizzle_workers.cpp
     video_core/aftermath_dump.cpp

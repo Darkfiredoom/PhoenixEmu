@@ -40,11 +40,11 @@ static std::string Trim(std::string_view s) {
 }
 
 static std::string Unquote(std::string_view s) {
-    s = Trim(s);
-    if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
-        return std::string(s.substr(1, s.size() - 2));
+    const std::string trimmed = Trim(s);
+    if (trimmed.size() >= 2 && trimmed.front() == '"' && trimmed.back() == '"') {
+        return trimmed.substr(1, trimmed.size() - 2);
     }
-    return std::string(s);
+    return trimmed;
 }
 
 static std::vector<std::string> ParseArray(std::string_view value) {

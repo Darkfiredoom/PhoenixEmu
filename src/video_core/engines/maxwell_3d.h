@@ -3105,6 +3105,8 @@ public:
             size_t buffer_size;
             size_t max_draw_counts;
             size_t stride;
+            /// The arguments are a GPU-written record the host GPU reads (FrontTakeIndirectRecord).
+            bool from_record{};
         };
         void ProcessMethodCall(Maxwell3D& maxwell3d, u32 method, u32 argument);
         void Clear(Maxwell3D& maxwell3d, u32 layer_count);
@@ -3224,6 +3226,9 @@ public:
                          u32 argument, bool is_last_call);
     void FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                               const u32* base_start, u32 amount, u32 methods_pending);
+    /// Whether the 5-word entry at `record` is the record of a DrawIndexedIndirect macro the
+    /// host GPU can draw from guest memory (FrontRunIndirectRecord).
+    bool FrontTakeIndirectRecord(u32 parameter_method, GPUVAddr record);
 
     bool ShouldExecute() const {
         return execute_on;
@@ -3493,6 +3498,10 @@ private:
     void FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method, u32 argument,
                     bool is_last_call, bool from_macro);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
+    void FrontRunIndirectRecord(Core::System& system, VideoCommon::GpuSplit& split,
+                                FrontState& state, GPUVAddr record);
+    bool IsIndirectDrawMacro(FrontState& state, u32 method);
+    void BackDrawIndexedIndirect(Core::System& system, u32 topology, GPUVAddr record);
     bool FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state,
                         const MacroEngine& engine, u32 start);
     std::vector<std::pair<u32, u32>> FrontRunTheOldWay(VideoCommon::GpuSplit& split,

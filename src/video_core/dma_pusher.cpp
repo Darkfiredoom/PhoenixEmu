@@ -322,8 +322,7 @@ bool DmaPusher::Step() {
         if (fetch_drain && g_nx2_ampere.load(std::memory_order_relaxed)) {
             VideoCommon::GpuSplit::Get().Drain(VideoCommon::DrainSite::FetchDrain);
         }
-        bool gpu_written = IsGpuWrittenCommands(dma_state.dma_get,
-                                                 size_t{header.size} * sizeof(u32));
+        bool skip_record_read = false;
         if (subchannels[dma_state.subchannel] && dma_state.method_count) {
             const auto engine = subchannel_type[dma_state.subchannel];
             const bool kepler_payload = engine == Engines::EngineTypes::KeplerCompute && dma_state.method == ComputeInline && dma_state.non_incrementing;
@@ -331,6 +330,13 @@ bool DmaPusher::Step() {
             if (kepler_payload || macro_payload) {
                 const size_t words = std::min<size_t>(dma_state.method_count, header.size);
                 auto* const engine_state = subchannels[dma_state.subchannel];
+                if (macro_payload && words == 5 && header.size == 5 &&
+                    dma_state.method_count == 5 && command_resume_offset == 0 &&
+                    VideoCommon::GpuSplit::Get().Active() &&
+                    static_cast<Engines::Maxwell3D*>(engine_state)
+                        ->FrontTakeIndirectRecord(dma_state.method, dma_state.dma_get)) {
+                    skip_record_read = true;
+                }
                 if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
                     // The caches behind IsMemoryDirty belong to the split's back thread.
                     split.Defer(
@@ -345,6 +351,9 @@ bool DmaPusher::Step() {
                 }
             }
         }
+        bool gpu_written = !skip_record_read &&
+                           IsGpuWrittenCommands(dma_state.dma_get,
+                                                size_t{header.size} * sizeof(u32));
         if (command_resume_offset == 0) {
             // A method's data continues across GP entries, whatever their level: title 4 ends a
             // main entry after a macro's first word and supplies the remaining parameters in a
@@ -412,7 +421,7 @@ bool DmaPusher::Step() {
         const bool command_entry = dma_state.method_count == 0;
         const bool waits_for_writers =
             !command_entry || CopyWritersPending(VideoCommon::GpuSplit::Get());
-        if (!gpu_written && VideoCommon::GpuSplit::Get().Active()) {
+        if (!skip_record_read && !gpu_written && VideoCommon::GpuSplit::Get().Active()) {
             auto& split = VideoCommon::GpuSplit::Get();
             const bool profile = VideoCommon::Nx2Profile::Enabled();
             const u64 wait_start = profile ? Nx2ListStats::NowNs() : 0;
@@ -430,8 +439,8 @@ bool DmaPusher::Step() {
                                    static_cast<u32>(header.size));
             }
         }
-        if (VideoCommon::Nx2DrainCheck::g_enabled && !gpu_written && waits_for_writers)
-            [[unlikely]] {
+        if (VideoCommon::Nx2DrainCheck::g_enabled && !skip_record_read && !gpu_written &&
+            waits_for_writers) [[unlikely]] {
             CheckUnwaitedWriters(dma_state.dma_get, size_t{header.size} * sizeof(u32));
         }
         // Resume and GPU-written entries need live words, even after a flush cleared dirty state.
@@ -446,7 +455,7 @@ bool DmaPusher::Step() {
             gpu_written,
             use_safe && memory_manager.IsMemoryDirty(dma_state.dma_get,
                                                      header.size * sizeof(u32)));
-        if (Nx2EntryCheck::Any() && !gpu_written && !use_safe) [[unlikely]] {
+        if (Nx2EntryCheck::Any() && !skip_record_read && !gpu_written && !use_safe) [[unlikely]] {
             Nx2EntryCheck::NoteEntry(
                 *this, header,
                 submitted ? std::span<const CommandHeader>{command_list.submitted_words.data() +
@@ -498,8 +507,9 @@ bool DmaPusher::Step() {
             command_resume_offset +=
                 ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
         } else if (bool pending = false;
-                   ReadGpuWrittenCommands(dma_state.dma_get, static_cast<u32>(header.size),
-                                          &pending) ||
+                   (!skip_record_read &&
+                    ReadGpuWrittenCommands(dma_state.dma_get, static_cast<u32>(header.size),
+                                           &pending)) ||
                    pending) {
             if (pending) {
                 // Parsed again once the GPU copied the list; other channels run meanwhile.
@@ -514,11 +524,13 @@ bool DmaPusher::Step() {
             command_resume_offset +=
                 ProcessCommands(commands.subspan(command_resume_offset), command_resume_offset);
         } else {
-            FlushGpuWrittenCommands(dma_state.dma_get, size_t{header.size} * sizeof(u32));
+            if (!skip_record_read) {
+                FlushGpuWrittenCommands(dma_state.dma_get, size_t{header.size} * sizeof(u32));
+            }
             Tegra::Memory::GpuGuestMemory<Tegra::CommandHeader, Tegra::Memory::GuestMemoryFlags::UnsafeRead>headers(memory_manager, dma_state.dma_get, header.size, &command_headers);
             const std::span<const CommandHeader> commands{headers.data(), headers.size()};
             RecordParsedEntry(header, commands);
-            if (submitted_copy != nullptr) {
+            if (submitted_copy != nullptr && !skip_record_read) {
                 CheckLiveRead(live_read_reason, header, commands, submitted_copy);
             }
             Nx2CmdPageDiag::CountEntry(Nx2CmdPageDiag::Path::Slow);

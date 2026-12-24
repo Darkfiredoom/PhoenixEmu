@@ -84,4 +84,16 @@ struct EndRenderPassBarriers {
     return result;
 }
 
+/// The memory barrier an indirect-record draw records after earlier draws' storage writes: the
+/// host GPU's argument fetch must see the records those draws wrote. From Eglantine e40871c4af.
+[[nodiscard]] inline VkMemoryBarrier BuildIndirectRecordBarrier() noexcept {
+    return VkMemoryBarrier{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .pNext = nullptr,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
+                         VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT,
+    };
+}
+
 } // namespace Vulkan

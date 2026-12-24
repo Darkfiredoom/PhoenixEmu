@@ -96,3 +96,14 @@ TEST_CASE("End-of-render-pass barriers are scoped to each attachment's aspect",
         CHECK(none.src_stages == 0);
     }
 }
+
+TEST_CASE("Indirect-record barrier orders earlier storage writes before argument fetches",
+          "[video_core][end_renderpass_barriers]") {
+    const VkMemoryBarrier barrier = Vulkan::BuildIndirectRecordBarrier();
+    CHECK(barrier.sType == VK_STRUCTURE_TYPE_MEMORY_BARRIER);
+    CHECK(barrier.pNext == nullptr);
+    CHECK(barrier.srcAccessMask == VK_ACCESS_SHADER_WRITE_BIT);
+    CHECK(barrier.dstAccessMask ==
+          (VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
+           VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT));
+}

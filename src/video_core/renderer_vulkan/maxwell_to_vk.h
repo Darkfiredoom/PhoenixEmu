@@ -51,6 +51,11 @@ VkShaderStageFlagBits ShaderStage(Shader::Stage stage);
 
 VkPrimitiveTopology PrimitiveTopology(const Device& device, Maxwell::PrimitiveTopology topology);
 
+/// The input assembly topology a pipeline uses: a patch list with tessellation stages, and never
+/// one without them; the guest's topology otherwise.
+[[nodiscard]] VkPrimitiveTopology PipelineTopology(VkPrimitiveTopology guest_topology,
+                                                   bool has_tessellation);
+
 VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
                       Maxwell::VertexAttribute::Size size, bool bgra = false);
 

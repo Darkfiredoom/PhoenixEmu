@@ -18,6 +18,7 @@
 #include "common/zstd_compression.h"
 #include "core/file_sys/nup_container.h"
 #include "core/file_sys/vfs/vfs_vector.h"
+#include "tests/core/nup_spill_test.h"
 
 namespace {
 
@@ -150,16 +151,6 @@ bool ReadMatches(const FileSys::VirtualFile& file, const std::vector<u8>& conten
                       content.begin() + static_cast<std::ptrdiff_t>(offset));
 }
 
-std::size_t DirectoryBytes(const fs::path& dir) {
-    std::size_t total = 0;
-    // Windows directory entries can report a stale size for a file that is still open.
-    for (const auto& entry : fs::directory_iterator(dir)) {
-        std::ifstream stream{entry.path(), std::ios::binary | std::ios::ate};
-        total += static_cast<std::size_t>(stream.tellg());
-    }
-    return total;
-}
-
 } // namespace
 
 TEST_CASE("NUP zstd random reads match the source in memory and spilled", "[nup][nup-read]") {
@@ -264,9 +255,9 @@ TEST_CASE("NUP zstd spill file grows only as far as reads need", "[nup][nup-read
     REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
     const auto file = nup.OpenFile(0);
     REQUIRE(ReadMatches(file, content, 0, 4096));
-    REQUIRE(DirectoryBytes(t.path) < content.size() / 4);
+    REQUIRE(NupSpillTest::SpillBytes(t.path) < content.size() / 4);
     REQUIRE(ReadMatches(file, content, content.size() - 4096, 4096));
-    REQUIRE(DirectoryBytes(t.path) == content.size());
+    REQUIRE(NupSpillTest::SpillBytes(t.path) == content.size());
 }
 
 TEST_CASE("NUP zstd reads fail cleanly on corrupt or truncated extents", "[nup][nup-read]") {

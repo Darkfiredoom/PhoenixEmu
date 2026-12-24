@@ -50,13 +50,17 @@ TEST_CASE("The host memory bound does not wrap", "[video_core][texture_cache][ho
     REQUIRE(VideoCommon::HostCriticalMemory(max, max) == max - VideoCommon::HostCommitReserve);
 }
 
-TEST_CASE("The system's commit room is reported where there is a commit limit",
+TEST_CASE("The system's commit room is reported where the host can measure it",
           "[video_core][texture_cache][host_memory_limit]") {
     const std::optional<u64> room = Common::GetSystemCommitRoom();
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
     REQUIRE(room.has_value());
+#ifdef _WIN32
     const Common::ProcessMemoryUsage usage = Common::GetProcessMemoryUsage();
     REQUIRE(*room <= usage.system_commit_limit);
+#else
+    REQUIRE(*room <= Common::GetMemInfo().TotalPhysicalMemory);
+#endif
 #else
     REQUIRE_FALSE(room.has_value());
 #endif

@@ -382,6 +382,14 @@ VkPrimitiveTopology PrimitiveTopology([[maybe_unused]] const Device& device,
     return {};
 }
 
+VkPrimitiveTopology PipelineTopology(VkPrimitiveTopology guest_topology, bool has_tessellation) {
+    if (has_tessellation) {
+        return VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+    }
+    return guest_topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST
+                                                              : guest_topology;
+}
+
 VkFormat VertexFormat(const Device& device, Maxwell::VertexAttribute::Type type,
                       Maxwell::VertexAttribute::Size size, bool bgra) {
     if (bgra && type == Maxwell::VertexAttribute::Type::UNorm &&

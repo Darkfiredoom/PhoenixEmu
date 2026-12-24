@@ -24,6 +24,20 @@ Eden is also available as an [AUR package](https://aur.archlinux.org/packages/ed
 
 If you're having issues with building, always consult that ebuild.
 
+## SteamOS / Steam Deck
+
+- **Loading-screen closes:** SteamOS's earlyoom kills PhoenixEmu when RAM and swap fill during a
+  load. Enlarge `/home/swapfile` to 16 GiB and leave zram alone; see
+  [Troubleshooting](./user/Troubleshoot.md#linux--steam-deck-crashes-on-loading-screens).
+- **UMA frame buffer:** keep it at 1G in the BIOS so games get the RAM; the graphics still borrow
+  more when they need it.
+- **AMD GPUs (RADV):** the mesh shader fallback is used automatically on AMD under RADV, and the
+  dynamic primitive topology follows the bound pipeline's tessellation stages. If the GPU still
+  hangs, run with `RADV_DEBUG=hang` to capture the hang for a report.
+- **FSR and frame generation:** AMD's FidelityFX runtime is Windows-only. On Linux, fsr4-vk (in
+  the `fsr4-vk` folder next to the emulator) provides FSR 4 where it can start, the built-in FSR
+  3.1 passes handle upscaling otherwise, and frame generation uses the built-in FSR 3 path.
+
 ## macOS
 
 macOS is largely untested. Expect crashes, significant Vulkan issues, and other fun stuff.

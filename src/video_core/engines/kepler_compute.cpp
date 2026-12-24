@@ -1236,7 +1236,7 @@ bool KeplerCompute::BypassOotNetwork(u64 program_id, u64 native_key) {
     }
     const bool base_output = std::ranges::find(BaseOutputPrograms, native_key,
                                               &BaseOutputProgram::key) != BaseOutputPrograms.end();
-    if (native_key != OutputProgramKey && !base_output) {
+    if (native_key != OutputProgramKey && native_key != OutputProgramKeySwitch2 && !base_output) {
         u64 none = 0;
         bypass->after_network.compare_exchange_strong(none, native_key, std::memory_order_relaxed);
         return false;

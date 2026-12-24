@@ -363,6 +363,9 @@ void DeviceMemoryManager<Traits>::Unmap(DAddr address, size_t size) {
     size_t start_page_d = address >> Memory::PHOENIX_PAGEBITS;
     size_t num_pages = Common::AlignUp(size, Memory::PHOENIX_PAGESIZE) >> Memory::PHOENIX_PAGEBITS;
     device_inter->InvalidateRegion(address, size);
+    // InvalidateRegion leaves the buffer cache's pages watched. Stop watching these: the next
+    // mapping here is write protected only when its pages start being watched.
+    device_inter->OnCacheInvalidation(address, size);
     std::scoped_lock lk(mapping_guard);
 
     tracked_entries.CommitRegion(start_page_d, start_page_d + num_pages); // should already be committed, but just in case

@@ -720,8 +720,14 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
             has_broken_cube_compatibility = true;
         }
 
-        // AMD drivers (2026+) have broken float16 math on DKCR
-        if (features.shader_float16_int8.shaderFloat16) {
+        // AMD drivers (2026+) have broken float16 math on DKCR. EDEN_AMD_FP16=1 keeps it for
+        // comparison runs: RDNA runs packed float16 at twice the float32 rate.
+        const char* const amd_fp16 = std::getenv("EDEN_AMD_FP16");
+        const bool keep_amd_fp16 = amd_fp16 != nullptr && amd_fp16[0] == '1';
+        if (features.shader_float16_int8.shaderFloat16 && keep_amd_fp16) {
+            LOG_WARNING(Render_Vulkan,
+                        "EDEN_AMD_FP16=1: keeping float16 on the AMD driver (experimental)");
+        } else if (features.shader_float16_int8.shaderFloat16) {
             LOG_WARNING(Render_Vulkan,
                         "AMD drivers (2026+) have broken float16 math");
             features.shader_float16_int8.shaderFloat16 = false;
@@ -2036,6 +2042,13 @@ void Device::RemoveUnsuitableExtensions() {
             properties.subgroup_size_control.maxSubgroupSize == GuestWarpSize;
         cooperative_hmma_16x16x16 =
             usable && has_shape(16) && IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT);
+        // EDEN_NX2_NO_COOPMAT=1: keep the guest's HMMA in the software path (workaround for the
+        // AMDVLK/LLPC crash of Ocarina of Time's anti-aliasing network output pass, #3643).
+        if (std::getenv("EDEN_NX2_NO_COOPMAT") != nullptr) {
+            LOG_WARNING(Render_Vulkan,
+                        "EDEN_NX2_NO_COOPMAT: cooperative matrices for HMMA disabled");
+            cooperative_hmma_16x8x16 = cooperative_hmma_16x16x16 = false;
+        }
         extensions.cooperative_matrix = cooperative_hmma_16x8x16 || cooperative_hmma_16x16x16;
         features.cooperative_matrix.cooperativeMatrixRobustBufferAccess = VK_FALSE;
         RemoveExtensionFeatureIfUnsuitable(extensions.cooperative_matrix,
@@ -2100,39 +2113,21 @@ void Device::RemoveUnsuitableExtensions() {
 
 void Device::SetupFamilies(VkSurfaceKHR surface) {
     const std::vector queue_family_properties = physical.GetQueueFamilyProperties();
-    std::optional<u32> graphics;
-    std::optional<u32> present;
-    for (u32 index = 0; index < static_cast<u32>(queue_family_properties.size()); ++index) {
-        if (graphics && (present || !surface)) {
-            break;
-        }
-        const VkQueueFamilyProperties& queue_family = queue_family_properties[index];
-        if (queue_family.queueCount == 0) {
-            continue;
-        }
-        if (queue_family.queueFlags & VK_QUEUE_GRAPHICS_BIT) {
-            graphics = index;
-        }
-        if (surface && physical.GetSurfaceSupportKHR(index, surface)) {
-            present = index;
-        }
-    }
+    const auto [graphics, present] = SelectQueueFamilies(
+        queue_family_properties, surface != VK_NULL_HANDLE,
+        [&](u32 index) { return physical.GetSurfaceSupportKHR(index, surface); });
     if (!graphics) {
-        LOG_ERROR(Render_Vulkan, "Device lacks a graphics queue");
+        LOG_ERROR(Render_Vulkan, "Device lacks a queue supporting both graphics and compute");
         throw vk::Exception(VK_ERROR_FEATURE_NOT_PRESENT);
     }
     if (surface && !present) {
         LOG_ERROR(Render_Vulkan, "Device lacks a present queue");
         throw vk::Exception(VK_ERROR_FEATURE_NOT_PRESENT);
     }
-    if (graphics) {
-        graphics_family = *graphics;
-        graphics_family_sparse_binding =
-            (queue_family_properties[*graphics].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT) != 0;
-    }
-    if (present) {
-        present_family = *present;
-    }
+    graphics_family = *graphics;
+    graphics_family_sparse_binding =
+        (queue_family_properties[*graphics].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT) != 0;
+    present_family = *present;
 #ifdef _WIN32
     // AMD's frame generation swapchain presents from its own threads, so it gets a queue of its
     // own: a compute family that can present (AMD), else a second graphics queue (NVIDIA, Intel).

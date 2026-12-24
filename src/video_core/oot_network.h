@@ -25,6 +25,8 @@ constexpr u64 ProgramId = 0x0400486024DEC000ULL;
 constexpr u64 PrepassProgramKey = 0x8475d671e6967428ULL;
 constexpr u64 NetworkProgramKey = 0x42593194bb0b2b32ULL;
 constexpr u64 OutputProgramKey = 0xda6df3e54c716df2ULL;
+// Ocarina of Time Switch 2 (2.0.1): same prepass/network programs, another output pass program.
+constexpr u64 OutputProgramKeySwitch2 = 0x6f9367bd41dc0b58ULL;
 
 // Base v65536 output passes sample cb0+0xc0 and store to cb0+0xd0. Match them
 // before translation because the translator may reject their per-tap gathers.
@@ -93,7 +95,7 @@ inline bool BypassEnabled(u64 program_id) {
 
 constexpr bool IsNetworkPass(u64 native_key) {
     return native_key == PrepassProgramKey || native_key == NetworkProgramKey ||
-           native_key == OutputProgramKey;
+           native_key == OutputProgramKey || native_key == OutputProgramKeySwitch2;
 }
 
 } // namespace VideoCommon::OotNetwork

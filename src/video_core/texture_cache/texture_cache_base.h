@@ -357,6 +357,10 @@ public:
     /// UpdateRenderTargets should be called before this
     Framebuffer* GetFramebuffer();
 
+    /// Find a framebuffer with only the currently bound depth buffer (for a clear when the depth
+    /// buffer's sample count differs from the color targets').
+    Framebuffer* GetDepthFramebuffer();
+
     [[nodiscard]] const RenderTargets& GetRenderTargets() const noexcept {
         return render_targets;
     }

@@ -17,6 +17,7 @@
 
 #include "common/assert.h"
 #include "common/cityhash.h"
+#include "common/settings.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ampere/trap_guards.h"
@@ -348,7 +349,8 @@ std::shared_ptr<const ShaderInfo> ShaderCache::ComputeShader() {
                                                    key != FireEmblemUpscale::FastFusionOutputProgramKey);
     }
     if (kepler_compute->IsNativeMode() && shader->lowered_native &&
-        kepler_compute->BypassOotNetwork(program_id, shader->lowered_native->native_program_key)) {
+        kepler_compute->BypassOotNetwork(Settings::GetCurrentProgramID(),
+                                         shader->lowered_native->native_program_key)) {
         throw FireEmblemUpscale::DispatchReplaced{};
     }
     if (kepler_compute->IsNativeMode() && shader->lowered_native &&

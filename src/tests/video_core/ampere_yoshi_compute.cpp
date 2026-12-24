@@ -55,8 +55,9 @@ TEST_CASE("Ampere IMNMX retains its signed twenty-bit immediate encoding", "[amp
     REQUIRE_FALSE(LowerToMaxwell(std::array{unsupported, Exit}));
 }
 
-TEST_CASE("Yoshi captured SURED preserves its dimension and descriptor", "[ampere][yoshi]") {
-    for (const u32 dimension : {1U, 3U, 5U}) {
+TEST_CASE("Yoshi captured SURED lowers to SUATOM with its dimension, type and descriptor",
+          "[ampere][yoshi]") {
+    for (const u32 dimension : {0U, 1U, 2U, 3U, 4U, 5U}) {
         for (const u32 guard : {0U, 7U, 9U}) {
             auto instruction = Reduction;
             instruction.words[0] = (instruction.words[0] & ~0xf000U) | (guard << 12);
@@ -67,17 +68,29 @@ TEST_CASE("Yoshi captured SURED preserves its dimension and descriptor", "[amper
             REQUIRE(lowered.instructions.size() == 2);
             CHECK(lowered.required_texture_buffer == 3);
             CHECK(lowered.instructions[0] ==
-                  (0xeb48002000000506ULL | (u64{guard} << 16) | (u64{dimension} << 33)));
+                  (0xea000020006005ffULL | (u64{guard} << 16) | (u64{dimension} << 33)));
         }
     }
-    for (const u32 dimension : {0U, 2U, 4U, 6U, 7U}) {
+    for (const u32 dimension : {6U, 7U}) {
         auto instruction = Reduction;
         instruction.words[1] = (instruction.words[1] & 0x1fffffffU) | (dimension << 29);
         REQUIRE_FALSE(LowerToMaxwell(std::array{instruction, Exit}));
     }
-    auto unsupported = Reduction;
-    unsupported.words[2] |= 0x200;
-    REQUIRE_FALSE(LowerToMaxwell(std::array{unsupported, Exit}));
+    auto signed_type = Reduction;
+    signed_type.words[2] |= 0x200;
+    const auto signed_lowered = LowerToMaxwell(std::array{signed_type, Exit});
+    INFO(signed_lowered.error);
+    REQUIRE(signed_lowered);
+    CHECK(signed_lowered.instructions[0] ==
+          (0xea000020006005ffULL | (7ULL << 16) | (1ULL << 33) | (1ULL << 51)));
+    auto invalid_type = Reduction;
+    invalid_type.words[2] |= 0x400;
+    REQUIRE_FALSE(LowerToMaxwell(std::array{invalid_type, Exit}));
+    for (const u32 operation : {3U, 4U}) {
+        auto invalid = Reduction;
+        invalid.words[2] = (invalid.words[2] & ~(0xfU << 23)) | (operation << 23);
+        REQUIRE_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
+    }
 }
 
 TEST_CASE("Yoshi logged bindless gathers lower with their offset mode and predicate",
@@ -114,11 +127,14 @@ TEST_CASE("Yoshi logged 3D surface reduction keeps its OR operation and descript
     REQUIRE(lowered.instructions.size() == 2);
     CHECK(lowered.required_texture_buffer == 3);
     const u64 reduction = lowered.instructions.front();
-    CHECK((reduction & 0xfff0000000000000ULL) == 0xeb40000000000000ULL);
-    CHECK(((reduction >> 24) & 7) == 6); // OR
+    CHECK((reduction & 0xfff0000000000000ULL) == 0xea00000000000000ULL);
+    CHECK(((reduction >> 29) & 0xf) == 6); // OR
     CHECK(((reduction >> 33) & 7) == 5); // 3D
-    CHECK((reduction & 0xff) == 1);
+    CHECK((reduction & 0xff) == 0xff); // RZ destination
     CHECK(((reduction >> 8) & 0xff) == 8);
+    CHECK(((reduction >> 20) & 0xff) == 1);
+    CHECK(((reduction >> 36) & 0x3fff) == 2);
+    CHECK(((reduction >> 51) & 7) == 0); // U32
 }
 
 TEST_CASE("Yoshi logged attribute load lowers while geometry exit state remains live",

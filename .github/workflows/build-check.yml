@@ -126,7 +126,7 @@ jobs:
       - name: Build production and tests
         run: |
           ccache --zero-stats
-          cmake --build build --parallel "$(nproc)"
+          cmake --build build --parallel "$(nproc)" -- -k 0
           ccache --show-stats
 
       - name: Run tests

@@ -271,7 +271,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     }
     DAddr cpu_addr = *cpu_addr_opt;
     const size_t new_query_id = streamer->WriteCounter(cpu_addr, has_timestamp, payload, subreport);
-    auto* query = streamer->GetQuery(new_query_id);
+    auto* query = streamer->GetQueryForRecording(new_query_id);
     if (is_fence) {
         query->flags |= QueryFlagBits::IsFence;
     }
@@ -282,8 +282,6 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         return std::make_pair<u64, u32>(cur_addr >> Core::DEVICE_PAGEBITS,
                                         static_cast<u32>(cur_addr & Core::DEVICE_PAGEMASK));
     };
-    u8* pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
-    u8* pointer_timestamp = impl->device_memory.template GetPointer<u8>(cpu_addr + 8);
     // A fence-flagged payload release writes a constant, so at low accuracy with Default fences
     // it stays synchronized as before #337: its fence may be skipped and the query freed at once.
     // Only reports of GPU counters wait for their fence to run.
@@ -433,6 +431,8 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         }
     } else {
         if (immediate) {
+            u8* pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
+            u8* pointer_timestamp = impl->device_memory.template GetPointer<u8>(cpu_addr + 8);
             FinishReads(cpu_addr, has_timestamp ? 16 : 4);
             auto& shadow = Tegra::Nx2MirrorShadow::Get();
             if (mirrored && shadow.Diverts(cpu_addr)) {
@@ -471,19 +471,21 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         auto it1 = cached_queries.try_emplace(cont_addr);
         page_filter.Mark(cpu_addr, 16);
         auto& sub_container = it1.first->second;
-        auto it_current = sub_container.find(base);
-        if (it_current == sub_container.end()) {
-            sub_container.insert_or_assign(base, query_location);
+        auto [it_current, inserted] = sub_container.try_emplace(base, query_location);
+        if (inserted) {
             return;
         }
         auto* old_query = impl->ObtainQuery(it_current->second);
         old_query->flags |= QueryFlagBits::IsRewritten;
-        sub_container.insert_or_assign(base, query_location);
+        it_current->second = query_location;
     }
 }
 
 template <typename Traits>
 void QueryCacheBase<Traits>::UnregisterPending() {
+    if (impl->pending_unregister.empty()) {
+        return;
+    }
     const auto gen_caching_indexing = [](VAddr cur_addr) {
         return std::make_pair<u64, u32>(cur_addr >> Core::DEVICE_PAGEBITS,
                                         static_cast<u32>(cur_addr & Core::DEVICE_PAGEMASK));
@@ -547,6 +549,12 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
             };
         }
         VAddr cpu_addr = *cpu_addr_opt;
+        if (!page_filter.Any(cpu_addr, 16)) {
+            return VideoCommon::LookupData{
+                .address = cpu_addr,
+                .found_query = nullptr,
+            };
+        }
         std::scoped_lock lock(cache_mutex);
         auto it1 = cached_queries.find(cpu_addr >> Core::DEVICE_PAGEBITS);
         if (it1 == cached_queries.end()) {

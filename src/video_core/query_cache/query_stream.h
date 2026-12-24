@@ -25,6 +25,12 @@ public:
 
     virtual QueryBase* GetQuery(size_t id) = 0;
 
+    /// The recording thread's lookup right after WriteCounter/BuildQuery: the id has not been
+    /// handed to another thread yet, so it needs no lock.
+    virtual QueryBase* GetQueryForRecording(size_t query_id) {
+        return GetQuery(query_id);
+    }
+
     virtual void StartCounter() {
         /* Do Nothing */
     }
@@ -108,6 +114,13 @@ class SimpleStreamer : public StreamerInterface {
 public:
     explicit SimpleStreamer(size_t id_) : StreamerInterface{id_} {}
     virtual ~SimpleStreamer() = default;
+
+    QueryType* GetQueryForRecording(size_t query_id) override {
+        if (query_id < slot_queries.size()) {
+            return &slot_queries[query_id];
+        }
+        return nullptr;
+    }
 
 protected:
     virtual QueryType* GetQuery(size_t query_id) override {

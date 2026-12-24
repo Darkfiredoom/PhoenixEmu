@@ -556,7 +556,7 @@ public:
                         [[maybe_unused]] std::optional<u32> subreport) override {
         PauseCounter();
         auto index = BuildQuery();
-        auto* new_query = GetQuery(index);
+        auto* new_query = GetQueryForRecording(index);
         new_query->guest_address = address;
         new_query->value = 0;
         new_query->flags &= ~VideoCommon::QueryFlagBits::IsOrphan;
@@ -696,7 +696,7 @@ private:
             current_query->size_slots++;
         } else {
             current_query_id = BuildQuery();
-            current_query = GetQuery(current_query_id);
+            current_query = GetQueryForRecording(current_query_id);
             current_query->start_bank_id = static_cast<u32>(current_bank_id);
             current_query->size_banks = 1;
             current_query->start_slot = new_slot;
@@ -737,7 +737,7 @@ private:
             return;
         }
         auto index = BuildQuery();
-        auto* new_query = GetQuery(index);
+        auto* new_query = GetQueryForRecording(index);
         new_query->guest_address = 0;
         new_query->value = 0;
         new_query->flags &= ~VideoCommon::QueryFlagBits::IsOrphan;
@@ -1026,7 +1026,7 @@ public:
     size_t WriteCounter(DAddr address, bool has_timestamp, u32 value,
                         std::optional<u32> subreport_) override {
         auto index = BuildQuery();
-        auto* new_query = GetQuery(index);
+        auto* new_query = GetQueryForRecording(index);
         new_query->guest_address = address;
         new_query->value = 0;
         new_query->flags &= ~VideoCommon::QueryFlagBits::IsOrphan;
@@ -1382,7 +1382,7 @@ public:
     size_t WriteCounter(DAddr address, bool has_timestamp, u32 value,
                         std::optional<u32> subreport_) override {
         auto index = BuildQuery();
-        auto* new_query = GetQuery(index);
+        auto* new_query = GetQueryForRecording(index);
         new_query->guest_address = address;
         new_query->value = 0;
         if (has_timestamp) {

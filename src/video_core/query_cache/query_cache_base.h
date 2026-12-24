@@ -100,6 +100,9 @@ public:
         constexpr u64 report_size = 16;
         const u64 begin = addr >= report_size - 1 ? addr - (report_size - 1) : 0;
         const u64 end = addr + size;
+        if (!page_filter.Any(begin, end - begin)) {
+            return false;
+        }
         std::scoped_lock lock(cache_mutex);
         for (u64 page = begin >> Core::DEVICE_PAGEBITS; page <= (end - 1) >> Core::DEVICE_PAGEBITS;
              ++page) {
@@ -166,6 +169,9 @@ protected:
             std::is_same_v<std::invoke_result_t<Func, QueryLocation>, bool>;
         const u64 addr_begin = addr;
         const u64 addr_end = addr_begin + size;
+        if (!page_filter.Any(addr_begin, size)) {
+            return;
+        }
 
         const u64 page_end = addr_end >> Core::DEVICE_PAGEBITS;
         std::scoped_lock lock(cache_mutex);

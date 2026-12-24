@@ -10,7 +10,7 @@
 
 namespace Vulkan::SubmissionPolicy {
 
-inline constexpr u32 DefaultNativeBudget = 128;
+inline constexpr u32 DefaultNativeBudget = 256;
 /// Draws per submission on AMD's proprietary driver (see RasterizerVulkan::FlushWork).
 inline constexpr u32 AmdNativeBudget = 512;
 

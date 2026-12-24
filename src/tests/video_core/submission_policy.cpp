@@ -21,7 +21,7 @@ TEST_CASE("Native desktop submissions use an exact default budget", "[video_core
     u32 counter{};
     std::vector<u32> dispatches;
     std::vector<u32> submissions;
-    for (u32 work = 1; work <= 384; ++work) {
+    for (u32 work = 1; work <= 512; ++work) {
         const auto action = Advance(counter, true, false);
         if (action == Action::Dispatch) {
             dispatches.push_back(work);
@@ -30,9 +30,10 @@ TEST_CASE("Native desktop submissions use an exact default budget", "[video_core
             REQUIRE(counter == 0);
         }
     }
-    REQUIRE(DefaultNativeBudget == 128);
-    REQUIRE(submissions == std::vector<u32>{128, 256, 384});
-    REQUIRE(dispatches == std::vector<u32>{32, 64, 96, 160, 192, 224, 288, 320, 352});
+    REQUIRE(DefaultNativeBudget == 256);
+    REQUIRE(submissions == std::vector<u32>{256, 512});
+    REQUIRE(dispatches == std::vector<u32>{32,  64,  96,  128, 160, 192, 224,
+                                           288, 320, 352, 384, 416, 448, 480});
 }
 
 TEST_CASE("Native submission overrides do not round to a dispatch boundary",
@@ -108,11 +109,11 @@ TEST_CASE("Submission budget parsing accepts only positive complete u32 decimals
 TEST_CASE("Resetting the work counter restarts the submission budget",
           "[video_core][submission_policy]") {
     u32 counter{};
-    for (u32 work = 1; work < 128; ++work) {
+    for (u32 work = 1; work < DefaultNativeBudget; ++work) {
         REQUIRE(Advance(counter, true, false) != Action::Flush);
     }
     counter = 0;
-    for (u32 work = 1; work < 128; ++work) {
+    for (u32 work = 1; work < DefaultNativeBudget; ++work) {
         REQUIRE(Advance(counter, true, false) != Action::Flush);
     }
     REQUIRE(Advance(counter, true, false) == Action::Flush);
@@ -133,7 +134,7 @@ TEST_CASE("A maximum native budget flushes before the counter wraps",
 
 TEST_CASE("Changing the active native policy preserves recorded work",
           "[video_core][submission_policy]") {
-    u32 counter = 200;
+    u32 counter = DefaultNativeBudget - 1;
     REQUIRE(Advance(counter, true, false) == Action::Flush);
     REQUIRE(counter == 0);
     for (u32 work = 1; work < 31; ++work) {

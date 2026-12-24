@@ -15,6 +15,10 @@
 #include <string_view>
 #include <utility>
 
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
+
 #include "common/assert.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
@@ -225,11 +229,31 @@ struct GPU::Impl {
         if (fence == 0) {
             return false;
         }
+        if (current_sync_fence.load(std::memory_order_acquire) >= fence) {
+            return true;
+        }
+        if (sync_requests_dropped.load(std::memory_order_acquire)) {
+            return false;
+        }
+        for (int i = 0; i < 200; ++i) {
+#if defined(_M_X64) || defined(__x86_64__)
+            _mm_pause();
+#else
+            std::this_thread::yield();
+#endif
+            if (current_sync_fence.load(std::memory_order_acquire) >= fence) {
+                return true;
+            }
+            if (sync_requests_dropped.load(std::memory_order_acquire)) {
+                return false;
+            }
+        }
         std::unique_lock lck{sync_request_mutex};
         sync_request_cv.wait(lck, [this, fence] {
-            return CurrentSyncRequestFence() >= fence || sync_requests_dropped;
+            return current_sync_fence.load(std::memory_order_acquire) >= fence ||
+                   sync_requests_dropped.load(std::memory_order_acquire);
         });
-        return CurrentSyncRequestFence() >= fence;
+        return current_sync_fence.load(std::memory_order_acquire) >= fence;
     }
 
     bool WaitForIdle() {
@@ -626,7 +650,7 @@ struct GPU::Impl {
     std::mutex sync_request_mutex;
     std::condition_variable sync_request_cv;
     /// The GPU threads stopped and the requests were dropped (NotifyShutdown, under the mutex).
-    bool sync_requests_dropped{};
+    std::atomic<bool> sync_requests_dropped{};
     std::atomic_bool sync_request_failed{};
 
     /// InvalidateGPUCache: the writes it gathered and is applying, on each thread doing so.

@@ -1623,6 +1623,16 @@ bool TextureCache<P>::RescaleRenderTargets() {
         }
         check_rescale(render_targets.depth_buffer_id, tmp_depth_image);
 
+        // A square depth target with no color target is a shadow map. Scaling it does not sharpen
+        // the picture: it multiplies the map by the square of the resolution, and the sun map
+        // (12288x12288) then samples as if it still had the guest size, so its edge sits at the
+        // middle of the screen. A full-screen depth prepass is not square, so it still scales.
+        if (can_rescale && tmp_depth_image != CORRUPT_ID &&
+            std::ranges::all_of(tmp_color_images, [](ImageId id) { return id == CORRUPT_ID; })) {
+            const Extent3D& size = slot_images[tmp_depth_image].info.size;
+            can_rescale = size.width != size.height;
+        }
+
         if (can_rescale) {
             rescaled = any_rescaled || scale_rating >= 2;
             const auto scale_up = [this](ImageId image_id) {
@@ -1878,6 +1888,15 @@ typename P::Framebuffer* TextureCache<P>::GetFramebuffer() {
     const FramebufferId framebuffer_id = GetFramebufferId(render_targets);
     last_framebuffer_id = framebuffer_id;
     last_framebuffer_serial = render_targets_serial;
+    return &slot_framebuffers[framebuffer_id];
+}
+
+template <class P>
+typename P::Framebuffer* TextureCache<P>::GetDepthFramebuffer() {
+    RenderTargets key = render_targets;
+    key.color_buffer_ids.fill(ImageViewId{});
+    key.draw_buffers.fill(0);
+    const FramebufferId framebuffer_id = GetFramebufferId(key);
     return &slot_framebuffers[framebuffer_id];
 }
 

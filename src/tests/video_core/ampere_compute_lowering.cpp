@@ -32,21 +32,33 @@ TEST_CASE("Ampere Ocarina high effective address negates the register base",
     }
 }
 
-TEST_CASE("Ampere surface reductions preserve every U32 atomic operation",
+TEST_CASE("Ampere surface reductions lower to SUATOM with every supported operation",
           "[video_core][ampere]") {
     for (u32 op = 0; op < 8; ++op) {
-        for (const u32 dimension : {1U, 3U, 5U}) {
+        for (const u32 dimension : {0U, 1U, 2U, 3U, 4U, 5U}) {
             for (const u32 guard : {1U, 7U, 9U}) {
                 const Instruction instruction{{0x0400059fU | (guard << 12),
                     0x00008400U | (dimension << 29), 0x0010e000U | (op << 23), 0}};
                 const auto lowered = LowerToMaxwell(std::array{instruction, Exit});
+                if (op == 3 || op == 4) {
+                    REQUIRE_FALSE(lowered);
+                    continue;
+                }
                 INFO(lowered.error);
                 REQUIRE(lowered);
                 REQUIRE(lowered.required_texture_buffer == 0);
-                CHECK(lowered.instructions[0] == (0xeb48000000000400ULL | (u64{guard} << 16) |
-                    (u64{op} << 24) | (u64{dimension} << 33) | (0x84ULL << 36)));
+                CHECK(lowered.instructions[0] == (0xea000000000004ffULL | (u64{guard} << 16) |
+                    (u64{op} << 29) | (u64{dimension} << 33) | (0x84ULL << 36)));
+                auto signed_type = instruction;
+                signed_type.words[2] |= 1U << 9;
+                const auto signed_lowered = LowerToMaxwell(std::array{signed_type, Exit});
+                INFO(signed_lowered.error);
+                REQUIRE(signed_lowered);
+                CHECK(signed_lowered.instructions[0] == (0xea000000000004ffULL |
+                    (u64{guard} << 16) | (u64{op} << 29) | (u64{dimension} << 33) |
+                    (0x84ULL << 36) | (1ULL << 51)));
                 auto invalid = instruction;
-                invalid.words[2] |= 1U << 9;
+                invalid.words[2] |= 2U << 9;
                 CHECK_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
             }
         }

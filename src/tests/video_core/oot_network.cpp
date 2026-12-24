@@ -23,6 +23,15 @@ TEST_CASE("The tonemap candidate is a draw of the output pass's input size, not 
     STATIC_REQUIRE_FALSE(IsTonemapCandidate(0, 1920, 1080, 1920, 1080, output));
 }
 
+TEST_CASE("Ocarina of Time network passes include the Switch 2 output pass",
+          "[video_core][oot_network]") {
+    STATIC_REQUIRE(IsNetworkPass(PrepassProgramKey));
+    STATIC_REQUIRE(IsNetworkPass(NetworkProgramKey));
+    STATIC_REQUIRE(IsNetworkPass(OutputProgramKey));
+    STATIC_REQUIRE(IsNetworkPass(OutputProgramKeySwitch2));
+    STATIC_REQUIRE_FALSE(IsNetworkPass(0));
+}
+
 TEST_CASE("Ocarina of Time network bypass follows the setting and the game",
           "[video_core][oot_network]") {
     auto& setting = Settings::values.oot_anti_aliasing;

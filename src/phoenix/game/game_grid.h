@@ -8,6 +8,7 @@
 
 class GameCard;
 class GameListModel;
+class PaperChrome;
 
 class GameGrid : public QListView {
     Q_OBJECT
@@ -19,6 +20,7 @@ public:
     /// Hides the games the filter doesn't match; returns how many are shown.
     int ApplyFilter(const QString& edit_filter_text, GameListModel* model);
     void UpdateIconSize();
+    [[nodiscard]] PaperChrome* Chrome() const { return m_chrome; }
 
     QModelIndex indexAt(const QPoint& point) const override;
 
@@ -31,9 +33,13 @@ protected:
     /// the name on a plate, and a Play button under the picked one.
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void updateGeometries() override;
 
 private:
     /// The Play button under the picked cartridge, in the viewport.
     [[nodiscard]] QRectF PlayRect() const;
     GameCard* m_gameCard = nullptr;
+    PaperChrome* m_chrome = nullptr;
+    bool m_updating_geometries = false;
 };

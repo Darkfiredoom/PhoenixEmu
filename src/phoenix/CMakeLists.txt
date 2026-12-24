@@ -177,6 +177,8 @@ add_executable(phoenix
 
     game/game_tree.h game/game_tree.cpp
     game/game_card.h game/game_card.cpp
+    game/paper_chrome.h game/paper_chrome.cpp
+    game/paper_icons.h game/paper_icons.cpp
     game/search_field.h game/search_field.cpp
 
     hotkeys.cpp

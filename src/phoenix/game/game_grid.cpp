@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QScroller>
 #include <QScrollerProperties>
 #include <QStyleOptionViewItem>
@@ -16,6 +17,7 @@
 #include "phoenix/game/common.h"
 #include "phoenix/game/game_card.h"
 #include "phoenix/game/game_grid.h"
+#include "phoenix/game/paper_chrome.h"
 #include "phoenix/util/phoenix_theme.h"
 
 GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
@@ -35,13 +37,40 @@ GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
     setContextMenuPolicy(Qt::CustomContextMenu);
     setFrameShape(QFrame::NoFrame);
     viewport()->setAutoFillBackground(false);
-    setStyleSheet(QStringLiteral("QListView{ background: transparent; border: none; }"));
+    setStyleSheet(QStringLiteral("QListView{ background: #110D0A; border: none; }"));
 
     setSpacing(10);
     setWordWrap(true);
     setTextElideMode(Qt::ElideRight);
     setFlow(QListView::LeftToRight);
     setWrapping(true);
+
+    m_chrome = new PaperChrome(this, PaperChrome::Mode::Grid, this);
+    connect(m_chrome, &PaperChrome::CardStyleChanged, this, [this] {
+        UpdateIconSize();
+        viewport()->update();
+    });
+    setViewportMargins(0, PaperChrome::TopInset, 0, PaperChrome::BottomInset);
+}
+
+void GameGrid::updateGeometries() {
+    if (m_updating_geometries) {
+        return;
+    }
+    m_updating_geometries = true;
+    QListView::updateGeometries();
+    setViewportMargins(0, PaperChrome::TopInset, 0, PaperChrome::BottomInset);
+    m_updating_geometries = false;
+    if (m_chrome != nullptr) {
+        m_chrome->Relayout();
+    }
+}
+
+void GameGrid::resizeEvent(QResizeEvent* event) {
+    QListView::resizeEvent(event);
+    if (m_chrome != nullptr) {
+        m_chrome->Relayout();
+    }
 }
 
 void GameGrid::SetModel(GameListModel* model) {
@@ -50,6 +79,15 @@ void GameGrid::SetModel(GameListModel* model) {
     // The rack's lit slot and its Play button reach past the cell: repaint them all.
     connect(selectionModel(), &QItemSelectionModel::currentChanged, viewport(),
             qOverload<>(&QWidget::update));
+    connect(selectionModel(), &QItemSelectionModel::currentChanged, this,
+            [this](const QModelIndex& current) {
+                if (m_chrome != nullptr) {
+                    m_chrome->SetSelectedGame(current);
+                }
+            });
+    if (m_chrome != nullptr) {
+        m_chrome->SetSelectedGame(currentIndex());
+    }
 }
 
 int GameGrid::ApplyFilter(const QString& edit_filter_text, GameListModel* model) {
@@ -151,6 +189,10 @@ QRectF CartridgeIn(const QRect& card, int icon_size) {
 } // Anonymous namespace
 
 void GameGrid::paintEvent(QPaintEvent* event) {
+    if (m_chrome != nullptr) {
+        m_chrome->SetSelectedGame(currentIndex());
+        m_chrome->Relayout();
+    }
     const QRect area = viewport()->rect();
     const bool is_cartridge = GameCard::CurrentStyle() == GameCard::Style::Cartridge;
     if (!is_cartridge || model() == nullptr) {

@@ -36,59 +36,7 @@
 #include "phoenix/game/case_box.h"
 #include "phoenix/game/game_card.h"
 #include "phoenix/game/carousel.h"
-
-namespace {
-
-/// Two overlapping cards: the size slider's icon.
-QPixmap CardsIcon() {
-    QPixmap pixmap(40, 40);
-    pixmap.fill(Qt::transparent);
-    QPainter painter{&pixmap};
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.scale(2.0, 2.0);
-    const QColor colour = PhoenixTheme::Recolor(QColor(0xFF, 0xD9, 0x66));
-    painter.setPen(QPen(colour, 1.4));
-    painter.setBrush(PhoenixTheme::Recolor(QColor(0xFF, 0xD9, 0x66, 60)));
-    painter.drawRoundedRect(QRectF(2.5, 6.5, 9, 11), 2, 2);
-    painter.setBrush(colour);
-    painter.drawRoundedRect(QRectF(8.5, 2.5, 9, 11), 2, 2);
-    return pixmap;
-}
-
-/// A speaker, with sound waves when the music plays and a cross when it is muted.
-QIcon SpeakerIcon(bool playing) {
-    QPixmap pixmap(48, 48);
-    pixmap.fill(Qt::transparent);
-    QPainter painter{&pixmap};
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.scale(48.0 / 20.0, 48.0 / 20.0);
-    const QColor colour = PhoenixTheme::Recolor(QColor(0xFF, 0xD9, 0x66));
-    QPainterPath speaker;
-    speaker.moveTo(2.5, 7.5);
-    speaker.lineTo(6, 7.5);
-    speaker.lineTo(10, 3.5);
-    speaker.lineTo(10, 16.5);
-    speaker.lineTo(6, 12.5);
-    speaker.lineTo(2.5, 12.5);
-    speaker.closeSubpath();
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(colour);
-    painter.drawPath(speaker);
-    QPen pen{colour, 1.6};
-    pen.setCapStyle(Qt::RoundCap);
-    painter.setPen(pen);
-    painter.setBrush(Qt::NoBrush);
-    if (playing) {
-        painter.drawArc(QRectF(8.5, 6.5, 5, 7), -60 * 16, 120 * 16);
-        painter.drawArc(QRectF(8.5, 3.5, 9, 13), -60 * 16, 120 * 16);
-    } else {
-        painter.drawLine(QPointF(12.5, 7.5), QPointF(17, 12.5));
-        painter.drawLine(QPointF(17, 7.5), QPointF(12.5, 12.5));
-    }
-    return QIcon{pixmap};
-}
-
-} // Anonymous namespace
+#include "phoenix/game/paper_icons.h"
 
 namespace {
 
@@ -150,64 +98,6 @@ constexpr std::array<Quote, 24> Quotes{{
      QT_TRANSLATE_NOOP("GameCarousel", "Spanish proverb")},
 }};
 
-} // Anonymous namespace
-
-namespace {
-/// The Library heading's view buttons: 0 grid, 1 list, 2 cases, 3 cartridges.
-QIcon ViewIcon(int kind) {
-    QPixmap pixmap(QSize(40, 40));
-    pixmap.setDevicePixelRatio(2.0);
-    pixmap.fill(Qt::transparent);
-    QPainter p(&pixmap);
-    p.setRenderHint(QPainter::Antialiasing);
-    const QColor ink{0xF6, 0xEB, 0xDD};
-    p.setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    p.setBrush(Qt::NoBrush);
-    switch (kind) {
-    case 0:
-        for (const QPointF at : {QPointF(4, 4), QPointF(11, 4), QPointF(4, 11), QPointF(11, 11)}) {
-            p.setBrush(ink);
-            p.drawRoundedRect(QRectF(at, QSizeF(5, 5)), 1.2, 1.2);
-        }
-        break;
-    case 1:
-        for (const qreal y : {5.0, 10.0, 15.0}) {
-            p.drawLine(QPointF(4, y), QPointF(16, y));
-        }
-        break;
-    case 2:
-        p.drawRoundedRect(QRectF(6, 3, 8.5, 14), 1.5, 1.5);
-        p.drawLine(QPointF(6, 6), QPointF(14.5, 6));
-        break;
-    case 4: {
-        // A gear: a ring with eight teeth.
-        const QPointF c{10, 10};
-        for (int i = 0; i < 8; ++i) {
-            const qreal a = i * 3.14159265358979 / 4;
-            p.drawLine(c + QPointF(std::cos(a) * 5.6, std::sin(a) * 5.6),
-                       c + QPointF(std::cos(a) * 8.0, std::sin(a) * 8.0));
-        }
-        p.drawEllipse(c, 5.4, 5.4);
-        p.drawEllipse(c, 2.2, 2.2);
-        break;
-    }
-    case 6:
-        p.setPen(QPen(ink, 2.0, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(QPointF(10, 4), QPointF(10, 16));
-        p.drawLine(QPointF(4, 10), QPointF(16, 10));
-        break;
-    case 5:
-        p.drawEllipse(QPointF(8.5, 8.5), 5, 5);
-        p.drawLine(QPointF(12.2, 12.2), QPointF(16.5, 16.5));
-        break;
-    default:
-        p.drawRoundedRect(QRectF(5.5, 3.5, 9, 13), 1.6, 1.6);
-        p.drawRoundedRect(QRectF(7.5, 6.5, 5, 6), 0.8, 0.8);
-        break;
-    }
-    p.end();
-    return QIcon(pixmap);
-}
 } // Anonymous namespace
 
 void GameCarousel::PickQuote() {
@@ -361,7 +251,7 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     m_searchEdit->setObjectName(QStringLiteral("HomeSearchPill"));
     m_searchEdit->setPlaceholderText(tr("Search your games"));
     m_searchEdit->setClearButtonEnabled(true);
-    m_searchEdit->addAction(ViewIcon(5), QLineEdit::LeadingPosition);
+    m_searchEdit->addAction(PaperViewIcon(5), QLineEdit::LeadingPosition);
     m_searchEdit->setFixedSize(300, 38);
     m_searchEdit->setVisible(false);
     m_searchEdit->setStyleSheet(QStringLiteral(
@@ -377,7 +267,7 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     m_searchKey->adjustSize();
     m_gearButton = new QPushButton(viewport());
     m_gearButton->setObjectName(QStringLiteral("HomeRoundButton"));
-    m_gearButton->setIcon(ViewIcon(4));
+    m_gearButton->setIcon(PaperViewIcon(4));
     m_gearButton->setIconSize(QSize(20, 20));
     m_gearButton->setFixedSize(38, 38);
     m_gearButton->setCursor(Qt::PointingHandCursor);
@@ -401,7 +291,7 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
         for (int kind = 0; kind < 4; ++kind) {
             auto* const button = new QPushButton(viewport());
             button->setObjectName(QStringLiteral("HomeViewButton"));
-            button->setIcon(ViewIcon(kind));
+            button->setIcon(PaperViewIcon(kind));
             button->setIconSize(QSize(20, 20));
             button->setFixedSize(34, 30);
             button->setCheckable(true);
@@ -447,7 +337,7 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     m_sizeSlider->setCursor(Qt::PointingHandCursor);
     m_sizeSlider->setToolTip(tr("Game card size"));
     m_sizeIcon = new QLabel(viewport());
-    m_sizeIcon->setPixmap(CardsIcon());
+    m_sizeIcon->setPixmap(PaperCardsIcon());
     m_sizeIcon->setScaledContents(true);
     m_sizeIcon->setFixedSize(20, 20);
     m_sizeIcon->setToolTip(tr("Game card size"));
@@ -609,7 +499,7 @@ void GameCarousel::PlaceAddButton() {
         x -= 10;
         if (!m_addButton->text().isEmpty()) {
             m_addButton->setText(QString{});
-            m_addButton->setIcon(ViewIcon(6));
+            m_addButton->setIcon(PaperViewIcon(6));
             m_addButton->setIconSize(QSize(20, 20));
             m_addButton->setStyleSheet(m_gearButton->styleSheet());
         }
@@ -809,7 +699,7 @@ void GameCarousel::UpdateMusicButton() {
     const bool playing = !UISettings::values.menu_muted.GetValue() &&
                          UISettings::values.menu_sound_volume.GetValue() > 0;
     m_musicButton->setProperty("playing", playing);
-    m_musicButton->setIcon(SpeakerIcon(playing));
+    m_musicButton->setIcon(PaperSpeakerIcon(playing));
     m_musicButton->setToolTip(playing ? tr("Mute the music and sounds")
                                       : tr("Turn the music and sounds back on"));
 }

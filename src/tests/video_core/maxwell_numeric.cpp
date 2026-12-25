@@ -217,9 +217,13 @@ struct NumericProgram {
         case Opcode::FPIsNan16:
         case Opcode::FPIsNan32:
         case Opcode::FPIsNan64: return std::isnan(f(0));
-        case Opcode::FPOrdGreaterThanEqual32: return f(0) >= f(1);
+        case Opcode::FPOrdGreaterThanEqual32:
+        case Opcode::FPOrdGreaterThanEqual64: return f(0) >= f(1);
+        case Opcode::FPOrdLessThan32: return f(0) < f(1);
         case Opcode::FPMul32: return fp(f(0) * f(1));
+        case Opcode::FPMul64: return fp(f(0) * f(1));
         case Opcode::FPFma32: return fp(std::fma(f32(f(0)), f32(f(1)), f32(f(2))));
+        case Opcode::FPFma64: return fp(std::fma(f(0), f(1), f(2)));
         case Opcode::ConvertF16F32:
         case Opcode::ConvertF32F16:
         case Opcode::ConvertF32F64: return fp(f(0));

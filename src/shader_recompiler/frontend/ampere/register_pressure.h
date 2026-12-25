@@ -230,6 +230,7 @@ inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instru
         operand(64);
         break;
     case 0x419:
+    case 0x619:
     case 0x819:
         operand(16);
         operand(24);

@@ -568,7 +568,7 @@ static inline std::optional<ConstBufferAddr> TrackCached(const IR::Value& v, Env
     if (const IR::Inst* key = v.TryInstRecursive()) {
         if (auto it = env.track_cache.find(key); it != env.track_cache.end()) return it->second;
         auto found = Track(v, env, host_info, block);
-        if (found) env.track_cache.emplace(key, *found);
+        env.track_cache.emplace(key, found);
         return found;
     }
     return Track(v, env, host_info, block);

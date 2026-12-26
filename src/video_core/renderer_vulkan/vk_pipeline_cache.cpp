@@ -757,6 +757,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_byte_addressed_r16 = true,
         // The arrays are indexed per invocation, which needs nonuniform indexing to be defined.
         .support_handle_table_arrays = device.IsSampledImageArrayNonUniformIndexingSupported(),
+        .index_storage_buffer_array = device.IsStorageBufferArrayNonUniformIndexingSupported(),
     };
     host_info.ApplyDescriptorLimitPolicy();
 
@@ -4152,6 +4153,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
         Shader::Optimization::SharedMemoryBoundsPass(program, max_shared_memory);
         program.shared_memory_size = max_shared_memory;
     }
+    KeepKnownRouting(program, key.unique_hash);
     const Shader::Profile compute_profile =
         StageProfileForSubgroupSize(device, profile, program, nullptr);
     std::vector<u32> code{EmitSPIRV(compute_profile, program)};

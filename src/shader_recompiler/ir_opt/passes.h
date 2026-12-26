@@ -23,6 +23,8 @@ struct HostTranslateInfo;
 namespace Shader::Optimization {
 
 void CollectShaderInfoPass(Environment& env, IR::Program& program);
+/// Sets Info::storage_buffer_array, once the program's storage buffers and info are final.
+void ChooseStorageBufferArray(IR::Program& program, const HostTranslateInfo& host_info);
 void ConditionalBarrierPass(IR::Program& program);
 std::vector<IR::Inst*> DivergentBarriers(const IR::Program& program);
 constexpr u32 InactiveSharedBytes = 32;

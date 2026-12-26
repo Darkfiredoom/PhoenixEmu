@@ -378,6 +378,10 @@ struct Info {
     /// Native global accesses whose pointer is chosen at run time: every storage buffer descriptor
     /// is a candidate and its bound length (not an NVN size word) limits the range.
     bool native_global_bounds{};
+    /// The storage buffers are one descriptor array at the first one's binding, which global
+    /// accesses index (HostTranslateInfo::index_storage_buffer_array). The SPIR-V and the
+    /// descriptor set layout both follow this.
+    bool storage_buffer_array{};
     bool uses_atomic_image_u32{};
     bool uses_shadow_lod{};
     bool keeps_divergent_barriers{};
@@ -424,6 +428,13 @@ u32 NumDescriptors(const Descriptors& descriptors) {
     return num;
 }
 
+
+/// Whether storage buffer atomics run as compare-exchange loops, functions that take the buffer
+[[nodiscard]] inline bool UsesStorageCasLoops(const Info& info) noexcept {
+    return info.uses_global_increment || info.uses_global_decrement || info.uses_atomic_f32_add ||
+           info.uses_atomic_f16x2_add || info.uses_atomic_f16x2_min || info.uses_atomic_f16x2_max ||
+           info.uses_atomic_f32x2_add || info.uses_atomic_f32x2_min || info.uses_atomic_f32x2_max;
+}
 
 /// Operations of a handle program, a stack machine over 32-bit words. Operands follow the
 /// operation code in the program; values are popped right operand first.

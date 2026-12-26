@@ -26,6 +26,18 @@
 
 namespace Vulkan {
 
+/// Ocarina programs that hang NVIDIA's Linux driver when their accesses are routed differently (#619)
+[[nodiscard]] constexpr bool HangsOnRoutes(u64 shader_hash) noexcept {
+    return shader_hash == 0xf98012dc9a4465ffULL || shader_hash == 0xe78efceda31f97a8ULL;
+}
+
+/// Keeps the programs of HangsOnRoutes off the storage buffer array, before their info is copied
+inline void KeepKnownRouting(Shader::IR::Program& program, u64 shader_hash) {
+    if (HangsOnRoutes(shader_hash)) {
+        program.info.storage_buffer_array = false;
+    }
+}
+
 /// Adjusts the SPIR-V emission profile when the Vulkan pipeline stage chains
 /// VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT{.requiredSubgroupSize = GuestWarpSize},
 /// preventing Wave64 partition broadcasts (lane >= 32) on 32-wide stages.

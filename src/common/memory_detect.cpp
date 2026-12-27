@@ -309,8 +309,7 @@ std::optional<u64> GetSystemCommitRoom() {
     std::string key;
     u64 kib = 0;
     while (meminfo >> key >> kib) {
-        meminfo.ignore(64, '
-');
+        meminfo.ignore(64, '\n');
         if (key == "MemAvailable:") {
             return kib * 1024;
         }

@@ -531,7 +531,7 @@ jobs:
             extra+=(fsr4-vk)
           fi
           tar -czf "phoenixemu-${GITHUB_SHA}-${{ matrix.platform }}.tar.gz" \
-            -C build/release/bin phoenixemu phoenixemu-cli nx2_switches.txt recipes README.txt \
+            -C build/release/bin phoenixemu phoenixemu-cli nx2_switches.txt recipes fonts README.txt \
             PHOENIXEMU.md LICENSE.txt NOTICE.txt "${extra[@]}"
           ls -la "phoenixemu-${GITHUB_SHA}-${{ matrix.platform }}.tar.gz"
 
@@ -574,6 +574,7 @@ jobs:
           mkdir -p AppDir/usr/bin
           cp build/release/bin/nx2_switches.txt AppDir/usr/bin/
           cp -r build/release/bin/recipes AppDir/usr/bin/
+          cp -r build/release/bin/fonts AppDir/usr/bin/
           if [ -d build/release/bin/fsr4-vk ]; then
             cp -r build/release/bin/fsr4-vk AppDir/usr/bin/
           fi

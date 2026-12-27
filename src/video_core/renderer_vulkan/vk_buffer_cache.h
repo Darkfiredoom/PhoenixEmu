@@ -48,7 +48,8 @@ public:
     /// recorded, since a tick can complete in between.
     using TexelView = VideoCommon::TexelViewCache<vk::BufferView>::BoundView;
 
-    [[nodiscard]] TexelView View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format);
+    [[nodiscard]] TexelView View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format,
+                                 bool is_image);
 
     [[nodiscard]] VkBuffer Handle() const noexcept {
         return *buffer;
@@ -347,7 +348,14 @@ public:
     }
 
     void BindTextureBuffer(Buffer& buffer, u32 offset, u32 size,
-                           VideoCore::Surface::PixelFormat format);
+                           VideoCore::Surface::PixelFormat format) {
+        BindTexelBuffer(buffer, offset, size, format, false);
+    }
+
+    void BindImageBuffer(Buffer& buffer, u32 offset, u32 size,
+                         VideoCore::Surface::PixelFormat format) {
+        BindTexelBuffer(buffer, offset, size, format, true);
+    }
 
     bool ShouldLimitDynamicStorageBuffers() const {
         return limit_dynamic_storage_buffers;
@@ -358,6 +366,9 @@ public:
     }
 
 private:
+    void BindTexelBuffer(Buffer& buffer, u32 offset, u32 size,
+                         VideoCore::Surface::PixelFormat format, bool is_image);
+
     /// TEST (EDEN_NX2_UPLOAD_REORDER_CHECK): work recorded now uses these bytes.
     void NoteCheckUse(VkBuffer handle, u64 offset, u64 size, UploadReorderCheck::Source source) {
         if (reorder_check) [[unlikely]] {
@@ -374,8 +385,6 @@ private:
             guest_descriptor_queue.AddBuffer(handle, buffer.DeviceAddress(), offset, size);
         }
     }
-
-    VkFormat TexelBufferFormat(VideoCore::Surface::PixelFormat format) const;
 
     /// TEST (EDEN_NX2_GPU_COST): counts an upload by where it ran and why.
     void TraceUpload(const Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies,
@@ -434,7 +443,9 @@ private:
     u64 bound_index_epoch = 0;
     bool bound_index_valid = false;
 
-    Nx2ListSlots nx2_list_slots{memory_allocator, scheduler};
+    Nx2ListSlots nx2_list_slots{memory_allocator, scheduler,
+                                Tegra::Nx2ListIndirect::DispatchWidthBytes(
+                                    device.GetMaxComputeWorkGroupCount()[0], device.IsMoltenVK())};
 };
 
 struct BufferCacheParams {
@@ -449,7 +460,7 @@ struct BufferCacheParams {
     static constexpr bool NEEDS_BIND_UNIFORM_INDEX = false;
     static constexpr bool NEEDS_BIND_STORAGE_INDEX = false;
     static constexpr bool USE_MEMORY_MAPS = true;
-    static constexpr bool SEPARATE_IMAGE_BUFFER_BINDINGS = false;
+    static constexpr bool SEPARATE_IMAGE_BUFFER_BINDINGS = true;
     static constexpr bool USE_MEMORY_MAPS_FOR_UPLOADS = true;
 };
 

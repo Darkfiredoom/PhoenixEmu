@@ -181,7 +181,8 @@ public:
 
     void AddListener(const void* owner, Listener listener, UnmapListener unmap_listener,
                      ReleaseListener release_listener = {}, SparseListener sparse_listener = {},
-                     BackListener back_listener = {}, TileListener tile_listener = {}) {
+                     BackListener back_listener = {}, TileListener tile_listener = {},
+                     std::optional<size_t> asid = {}) {
         std::scoped_lock lk{mutex};
         if (sparse_listener) {
             for (const auto& [gpu_address, size] : sparse_regions) {
@@ -195,12 +196,24 @@ public:
                                                     std::move(release_listener),
                                                     std::move(sparse_listener),
                                                     std::move(back_listener),
-                                                    std::move(tile_listener)});
+                                                    std::move(tile_listener), asid});
     }
 
     void RemoveListener(const void* owner) {
         std::scoped_lock lk{mutex};
         listeners.erase(owner);
+    }
+
+    // The process's session closes: its address spaces hear of no more mappings (a library applet
+    // leaves its own open when it exits), and its ranges are no longer shared, as its ASID can be
+    // reused.
+    void CloseProcess(size_t asid) {
+        {
+            std::scoped_lock lk{mutex};
+            std::erase_if(listeners, [asid](const auto& entry) { return entry.second.asid == asid; });
+        }
+        std::scoped_lock lk{device_mutex};
+        std::erase_if(shared_ranges, [asid](const auto& entry) { return entry.first.asid == asid; });
     }
 
     // A new emulation session starts: forget the previous game's mappings and device ranges (its
@@ -245,12 +258,6 @@ public:
         }
         shared_ranges.erase(it);
         return true;
-    }
-
-    // The process's session closed and its ASID can be reused: stop sharing its ranges.
-    void ForgetDeviceRanges(size_t asid) {
-        std::scoped_lock lk{device_mutex};
-        std::erase_if(shared_ranges, [asid](const auto& entry) { return entry.first.asid == asid; });
     }
 
     // Device (SMMU) address of a CPU range an address space mapped; used to present images.
@@ -331,6 +338,7 @@ private:
         SparseListener sparse;
         BackListener back;
         TileListener tile;
+        std::optional<size_t> asid; ///< Of the process it maps for; see CloseProcess
     };
 
     // Drops [gpu_address, +size) from the recorded mappings, keeping the parts outside it.

@@ -137,6 +137,13 @@ void AlphaTest(EmitContext& ctx) {
 }
 } // Anonymous namespace
 
+/// The viewport is added to the layer the shader writes, which is 0 when it writes none.
+void SetViewportRelativeLayer(EmitContext& ctx) {
+    if (ctx.clear_viewport_relative_layer) {
+        ctx.OpStore(ctx.layer, ctx.u32_zero_value);
+    }
+}
+
 void EmitPrologue(EmitContext& ctx) {
     if (ctx.stage == Stage::Fragment && ctx.runtime_info.dual_source_blend) {
         // Initialize dual-source blending outputs - prevents MoltenVK crash.
@@ -179,6 +186,7 @@ void EmitPrologue(EmitContext& ctx) {
     if (ctx.stage == Stage::VertexB || ctx.stage == Stage::Geometry) {
         SetFixedPipelinePointSize(ctx);
     }
+    SetViewportRelativeLayer(ctx);
     if (ctx.stage == Stage::Task) {
         EmitMeshPrologue(ctx);
     }
@@ -219,6 +227,7 @@ void EmitEmitVertex(EmitContext& ctx, const IR::Value& stream) {
     }
     // Restore fixed pipeline point size after emitting the vertex
     SetFixedPipelinePointSize(ctx);
+    SetViewportRelativeLayer(ctx);
     RestoreNoPerspectiveOutputs(ctx, scaled);
 }
 

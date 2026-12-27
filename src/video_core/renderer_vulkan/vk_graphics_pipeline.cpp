@@ -452,6 +452,10 @@ GraphicsPipeline::GraphicsPipeline(
     writes_images = std::ranges::any_of(stage_infos, [&](const Shader::Info& info) {
         return any_written(info.image_descriptors) || any_written(info.image_buffer_descriptors);
     });
+    keeps_pixel_state = std::ranges::any_of(stage_infos, [](const Shader::Info& info) {
+        return std::ranges::any_of(info.image_descriptors,
+                                   &Shader::ImageDescriptor::is_pixel_state);
+    });
     const auto block = [&](DeltaBlocker blocker) {
         if (delta_blocker == DeltaBlocker::None) {
             delta_blocker = blocker;
@@ -462,6 +466,11 @@ GraphicsPipeline::GraphicsPipeline(
     }
     if (IsMeshPipeline()) {
         block(DeltaBlocker::Mesh);
+    }
+    samples_rect_textures = std::ranges::any_of(
+        stage_infos, [](const Shader::Info& info) { return !info.rect_textures.empty(); });
+    if (samples_rect_textures) {
+        block(DeltaBlocker::RectTextures);
     }
     // A per-invocation handle table (one shadow map per light, zortos293/Lichii#1485) binds an
     // array of computed handles in one go, which ComputedHandlesChanged doesn't re-check element
@@ -832,12 +841,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             }
             return TexturePair(gpu_memory->Read<u32>(addr), via_header_index);
         }};
-        const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
+        const auto add_image{[&](const auto& desc, bool blacklist,
+                                 bool follow_targets = false) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
                 const auto handle{read_handle(desc, index)};
                 views.push_back({
                     .index = handle.first,
                     .blacklist = blacklist,
+                    .follow_targets = follow_targets,
                     .id = {}
                 });
             }
@@ -903,7 +914,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         }
         if constexpr (Spec::has_images) {
             for (const auto& desc : info.image_descriptors) {
-                add_image(desc, desc.is_written);
+                add_image(desc, desc.is_written && !desc.is_pixel_state, desc.is_pixel_state);
             }
         }
 
@@ -930,6 +941,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     Profile::AddFine(Profile::FineCounter::TextureHandles, views.size());
     ASSERT(views.size() == num_image_elements);
     ASSERT(samplers.size() == num_textures);
+    if (keeps_pixel_state) {
+        texture_cache.UpdateRenderTargets(false);
+    }
     if (resolve_in_full) {
         Profile::Scope scope{Profile::Zone::FillImageViews};
         if (memo_hit && verify_memo) {
@@ -1395,6 +1409,15 @@ void GraphicsPipeline::KeepImageDescriptors(size_t stage, size_t first_entry) {
                                 static_cast<u32>(end_entry - first_entry)};
     kept_image_entries.insert(kept_image_entries.end(), entries + first_entry,
                               entries + end_entry);
+}
+
+VideoCommon::RectTextureHeaders GraphicsPipeline::ReadRectTextureHeaders(
+    const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory) const {
+    VideoCommon::RectTextureHeaders headers;
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        VideoCommon::ReadRectTextureHeaders(headers, stage_infos[stage], engine, memory, stage);
+    }
+    return headers;
 }
 
 /// Writes the descriptors the stages queued and the push constants, then records the draw's state

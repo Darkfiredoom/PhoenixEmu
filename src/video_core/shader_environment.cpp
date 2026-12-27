@@ -1883,4 +1883,61 @@ bool RemovePipelines(std::stop_token stop, const std::filesystem::path& filename
     return false;
 }
 
+void ReadRectTextureHeaders(RectTextureHeaders& headers, const Shader::Info& info,
+                            const Tegra::Engines::Maxwell3D& maxwell3d,
+                            Tegra::MemoryManager& gpu_memory, size_t stage) {
+    const auto& regs{maxwell3d.regs};
+    const auto& cbufs{maxwell3d.state.shader_stages[stage].const_buffers};
+    const auto read_word = [&](u32 index, u32 offset) -> u32 {
+        if (index < cbufs.size() && cbufs[index].enabled) {
+            if (offset < cbufs[index].size) {
+                return gpu_memory.Read<u32>(cbufs[index].address + offset);
+            }
+            return 0;
+        }
+        if (index == 17 && maxwell3d.root_tables.loaded) {
+            const auto& tables{maxwell3d.root_tables.tables};
+            if (offset + sizeof(u32) <= sizeof(tables)) {
+                u32 value{};
+                std::memcpy(&value, reinterpret_cast<const u8*>(tables.data()) + offset,
+                            sizeof(value));
+                return value;
+            }
+        }
+        return 0;
+    };
+    const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
+    const bool byte_offsets{gpu_memory.UsesNativeTiling()};
+    for (const Shader::TextureDescriptor& desc : info.rect_textures) {
+        if (headers.count == 32) {
+            return;
+        }
+        const u32 bit{1U << headers.count++};
+        u32 raw{read_word(desc.cbuf_index, desc.cbuf_offset)};
+        if (desc.has_secondary) {
+            raw = (raw << desc.shift_left) |
+                  (read_word(desc.secondary_cbuf_index, desc.secondary_cbuf_offset)
+                   << desc.secondary_shift_left);
+        }
+        const u32 index{Tegra::Texture::TextureHeaderIndex(
+            Tegra::Texture::TexturePair(raw, via_header_index).first, regs.tex_header.limit,
+            byte_offsets)};
+        if (index > regs.tex_header.limit) {
+            continue;
+        }
+        Tegra::Texture::TICEntry entry;
+        gpu_memory.ReadBlock(regs.tex_header.Address() + index * sizeof(entry), &entry,
+                             sizeof(entry));
+        const Shader::TextureType type{ConvertTextureType(entry)};
+        if (type == Shader::TextureType::Color2DRect) {
+            headers.rect |= bit;
+        } else if (type != Shader::TextureType::Color2D) {
+            continue;
+        }
+        if (entry.Address() != 0) {
+            headers.bound |= bit;
+        }
+    }
+}
+
 } // namespace VideoCommon

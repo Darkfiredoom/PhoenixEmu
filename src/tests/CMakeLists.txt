@@ -39,6 +39,7 @@ add_executable(tests
     video_core/ampere_starfox_test10.cpp
     video_core/ampere_yoshi_title.cpp
     video_core/ampere_yoshi_compute.cpp
+    video_core/ampere_outlaws_forms.cpp
     video_core/texture_rect_descriptor.cpp
     video_core/join_whole_copy.cpp
     audio_core/batch_decoder.cpp
@@ -54,6 +55,10 @@ add_executable(tests
     core/profile_manager_recovery.cpp
     core/system_settings_save.cpp
     core/window_system.cpp
+    core/loose_romfs.cpp
+    core/nx2_closed_session_mappings.cpp
+    video_core/per_pixel_image_scale.cpp
+    video_core/rect_texture_headers.cpp
     core/system_test_context.h
     video_core/ampere_branch_modifiers.cpp
     video_core/ampere_fast_fusion_logged.cpp

@@ -261,6 +261,9 @@ struct ImageDescriptor {
     /// Index in Info::handle_programs when the handle is computed at draw time (read from a
     /// storage buffer), ~0 when it is the constant buffer word.
     u32 handle_program{~0U};
+    /// A fragment shader keeps state for each of its pixels in the image: it only accesses it with
+    /// atomics at the pixel's own position. The image needs the render targets' resolution scale.
+    bool is_pixel_state{};
 
     auto operator<=>(const ImageDescriptor&) const = default;
 };
@@ -407,6 +410,9 @@ struct Info {
     /// and storage buffer words (see EvaluateHandleProgram), evaluated for each draw.
     std::vector<std::vector<u32>> handle_programs;
     ImageDescriptors image_descriptors;
+    /// Textures sampled at pixel coordinates, as their headers were rectangles at translation. A
+    /// draw can bind a normalized one instead (see VideoCommon::RectTextureHeaders).
+    std::vector<TextureDescriptor> rect_textures;
 };
 
 template <typename Descriptors>

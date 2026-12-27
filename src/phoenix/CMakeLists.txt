@@ -602,3 +602,10 @@ if (TARGET nxformat::static_nozstd)
     target_compile_definitions(phoenix PRIVATE LICHII_NX_TOOLS)
 endif()
 create_target_directory_groups(phoenix)
+
+if (APPLE)
+    get_property(_noto_sans_files GLOBAL PROPERTY PHOENIX_NOTO_SANS_FILES)
+    set_source_files_properties(${_noto_sans_files} PROPERTIES
+        MACOSX_PACKAGE_LOCATION Resources/fonts)
+    target_sources(phoenix PRIVATE ${_noto_sans_files})
+endif()

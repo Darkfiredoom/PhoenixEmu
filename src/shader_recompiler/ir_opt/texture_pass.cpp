@@ -1595,6 +1595,18 @@ std::optional<TextureInst> MakeInst(Environment& env, IR::Block* block, IR::Inst
                 index = built ? g_handle_index : IR::Value{};
                 g_handle_index = IR::Value{};
             }
+            if (const size_t need{built ? HandleProgramStackNeed(code) : 0};
+                need > MAX_HANDLE_PROGRAM_STACK) {
+                static std::atomic<int> refusals{};
+                if (refusals.fetch_add(1, std::memory_order_relaxed) < 32) {
+                    LOG_WARNING(Shader,
+                                "Bindless {} handle program needs {} stack entries, over {}: "
+                                "not used",
+                                inst.GetOpcode(), need, MAX_HANDLE_PROGRAM_STACK);
+                }
+                g_handle_failure = IR::Opcode::Void; // No operation stopped the build
+                built = false;
+            }
             if (!built) {
                 // Not computable for a whole draw (a handle that changes in a loop): keep the
                 // earlier search through loads, which at least gives the shader a texture.

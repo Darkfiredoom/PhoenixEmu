@@ -86,6 +86,10 @@ public:
         return {device.GetDeviceMemoryUsage(), device.GetDeviceMemoryBudget()};
     }
 
+    [[nodiscard]] std::vector<std::string> DescribeMemory() const override {
+        return Vulkan::DescribeMemory(device);
+    }
+
     [[nodiscard]] VideoCore::UpscalerStatus GetUpscalerStatus() const override {
         VideoCore::UpscalerStatus status;
 #ifdef NX2_OCARINA_UPSCALE

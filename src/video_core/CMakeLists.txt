@@ -125,6 +125,8 @@ add_library(video_core STATIC
     nx2_cmdpage_diag.h
     nx2_debug_control.cpp
     nx2_debug_control.h
+    nx2_refused_shaders.cpp
+    nx2_refused_shaders.h
     nx2_drain_check.h
     nx2_entry_check.h
     nx2_fast_draw.cpp

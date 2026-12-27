@@ -200,6 +200,10 @@ void ConfigureDialog::ApplyConfiguration() {
     graphics_everyday_tab->ApplyConfiguration();
     audio_tab->ApplyConfiguration();
     debug_tab_tab->ApplyConfiguration();
+    if (debug_tab_tab->AutomaticReportsEnabled() !=
+        UISettings::values.automatic_reports.GetValue()) {
+        emit AutomaticReportsChanged(debug_tab_tab->AutomaticReportsEnabled());
+    }
     web_tab->ApplyConfiguration();
     network_tab->ApplyConfiguration();
     applets_tab->ApplyConfiguration();

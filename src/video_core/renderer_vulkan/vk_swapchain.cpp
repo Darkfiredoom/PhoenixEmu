@@ -16,6 +16,7 @@
 
 #include "common/display_hdr.h"
 #include "common/logging.h"
+#include "common/nx2_activity.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
 #include "common/thread.h"
@@ -254,6 +255,7 @@ bool Swapchain::AcquireNextImage(bool may_flush, u32 game_frame_presents) {
             : device.GetLogical().AcquireNextImageKHR(
                   *swapchain, ACQUIRE_TIMEOUT_NS, *present_semaphores[frame_index],
                   VK_NULL_HANDLE, &image_index);
+    Common::Nx2Activity::NoteDisplayWait(Common::Nx2Activity::DisplayWait::Acquire, began);
     switch (ClassifyAcquire(result)) {
     case AcquireAction::Present:
         is_suboptimal |= result == VK_SUBOPTIMAL_KHR;
@@ -354,6 +356,7 @@ void Swapchain::Present(VkSemaphore render_semaphore,
         .pResults = nullptr,
     };
     const WaitScope waiting{*this, "vkQueuePresentKHR", image_index, scheduler.CurrentTick()};
+    const Common::Nx2Activity::WorkScope presenting{Common::Nx2Activity::Work::Present};
     // AMD's present submits to the graphics queue itself, taking the submit lock as it does.
     std::unique_lock lock{scheduler.submit_mutex, std::defer_lock};
     if (!frame_gen_swapchain) {
@@ -364,6 +367,7 @@ void Swapchain::Present(VkSemaphore render_semaphore,
     const VkResult result = frame_gen_swapchain
                                 ? AmdFrameGen::Present(*present_queue, present_info, frame_gen)
                                 : present_queue.Present(present_info);
+    Common::Nx2Activity::NoteDisplayWait(Common::Nx2Activity::DisplayWait::Present, began);
     const PresentResult outcome = ClassifyPresent(result);
     is_outdated |= RecreateAfterPresent(outcome);
     switch (outcome) {
@@ -372,6 +376,7 @@ void Swapchain::Present(VkSemaphore render_semaphore,
             LOG_DEBUG(Render_Vulkan, "Suboptimal swapchain");
         }
         accepted = true;
+        Common::Nx2Activity::NoteHostPresent();
         break;
     case PresentResult::OutOfDate:
     case PresentResult::NotQueued:

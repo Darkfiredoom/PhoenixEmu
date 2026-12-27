@@ -290,6 +290,16 @@ void QtConfig::ReadShortcutValues() {
     EndGroup();
 }
 
+void QtConfig::SaveAutomaticReports(bool on) {
+    UISettings::values.automatic_reports = on;
+    UISettings::values.automatic_reports_asked = true;
+    BeginGroup(Settings::TranslateCategory(Settings::Category::Ui));
+    WriteSettingGeneric(&UISettings::values.automatic_reports);
+    WriteSettingGeneric(&UISettings::values.automatic_reports_asked);
+    EndGroup();
+    WriteToIni();
+}
+
 bool QtConfig::SetAddonEnabled(u64 title_id, const std::string& name, bool enabled) {
     if (!global) {
         return false;

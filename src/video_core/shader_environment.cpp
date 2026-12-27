@@ -41,6 +41,7 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_debug_control.h"
+#include "video_core/nx2_refused_shaders.h"
 #include "video_core/mkw_wave_workaround.h"
 #include "video_core/pipeline_cache_files.h"
 #include "video_core/shader_environment.h"
@@ -607,6 +608,10 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(u32
     std::vector<Instruction> native;
     Shader::Ampere::ProgramCaptureState capture;
     NativeInstructionReader reader{*gpu_memory};
+    const auto note_refusal = [&](std::string_view reason) {
+        VideoCore::Nx2RefusedShaders::Get().Note(
+            {.native_key = Shader::Ampere::NativeProgramKey(native), .stage = stage}, reason);
+    };
     for (u32 index = 0; index < maximum_instructions; ++index) {
         const GPUVAddr address = program_base + native_header_size + index * sizeof(Instruction);
         Instruction instruction;
@@ -631,6 +636,8 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(u32
                     std::fclose(file);
                 }
             }
+            note_refusal(
+                fmt::format("instruction {:#x}: branch outside capture bounds", index * 16));
             throw Shader::RuntimeError("Native shader branch outside capture bounds at {:#x} +{:#x} [{:08x} {:08x} {:08x} {:08x}] (no end found: farthest branch target {:#x}, call target {:#x}{})",
                                        program_base + native_header_size, index * 16,
                                        instruction.words[0], instruction.words[1],
@@ -759,6 +766,8 @@ std::shared_ptr<const LoweredNativeCode> GenericEnvironment::LowerNativeCode(u32
     if (!lowered) {
         const size_t failed = lowered.error_offset / sizeof(Shader::Ampere::Instruction);
         const auto words = failed < native.size() ? native[failed].words : std::array<u32, 4>{};
+        note_refusal(fmt::format("instruction {:#x}: {} [op {:03x}]", lowered.error_offset,
+                                 lowered.error, words[0] & 0xfff));
         throw Shader::RuntimeError(
             "Native shader at {:#x}, instruction {:#x}: {} [op {:03x} {:08x} {:08x} {:08x} {:08x}]",
             program_base, lowered.error_offset, lowered.error, words[0] & 0xfff, words[0],

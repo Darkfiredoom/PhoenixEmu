@@ -272,6 +272,7 @@ struct FileBackend final : public Backend {
                 mode = FS::FileAccessMode::Append;
         }
         file.emplace(path, mode, FS::FileType::TextFile);
+        file_path = path;
         // Count what is already there so the size limit still applies when appending.
         if (mode == FS::FileAccessMode::Append)
             bytes_written = file->GetSize();
@@ -303,30 +304,44 @@ struct FileBackend final : public Backend {
                 boost::replace_all(message, username, "user");
         }
 #endif
-        bytes_written += file->WriteSpan(std::span<const char>{message.begin(), message.end()});
+        // Every thread that logs writes here, with no lock (the file's own writes are locked).
+        const std::size_t line_bytes =
+            file->WriteSpan(std::span<const char>{message.begin(), message.end()});
+        const std::size_t written =
+            bytes_written.fetch_add(line_bytes, std::memory_order_relaxed) + line_bytes;
 
         // Option to log each line rather than 4k buffers
         if (Settings::values.log_flush_line.GetValue())
-            file->Flush();
+            Flush();
         using namespace Common::Literals;
         // Prevent logs from exceeding a set maximum size in the event that log entries are spammed.
         const auto write_limit = Settings::values.extended_logging.GetValue() ? 1_GiB : 100_MiB;
-        const bool write_limit_exceeded = bytes_written > write_limit;
+        const bool write_limit_exceeded = written > write_limit;
         if (entry.log_level >= Level::Error || write_limit_exceeded) {
             // Stop writing after the write limit is exceeded.
             // Don't close the file so we can print a stacktrace if necessary
             if (write_limit_exceeded)
                 enabled = false;
-            file->Flush();
+            Flush();
         }
     }
 
     void Flush() noexcept override {
-        file->Flush();
+        // A failed flush logs an Error, whose own flush would fail and log again without end.
+        static thread_local bool flushing = false;
+        if (flushing)
+            return;
+        flushing = true;
+        if (file)
+            file->Flush();
+        flushing = false;
     }
+
+    std::filesystem::path file_path;
+
 private:
     std::optional<FS::IOFile> file;
-    std::size_t bytes_written = 0;
+    std::atomic<std::size_t> bytes_written = 0;
     // A process killed from outside cannot flush: the file stays under a second behind.
     std::atomic_bool stop_flusher{};
     std::thread flusher{[this] {
@@ -337,7 +352,7 @@ private:
             }
         }
     }};
-    bool enabled = true;
+    std::atomic_bool enabled = true;
 };
 #endif
 /// @brief Backend that keeps the last lines in memory, off unless the debug server turns it on
@@ -478,8 +493,43 @@ void Start() {
 }
 
 void Stop() {
+    Flush();
+}
+
+void Flush() {
     if (logging_instance)
         logging_instance->ForEachBackend([](Backend& backend) { backend.Flush(); });
+}
+
+std::filesystem::path FilePath() {
+#ifndef __OPENORBIS__
+    if (logging_instance && logging_instance->file_backend)
+        return logging_instance->file_backend->file_path;
+#endif
+    return {};
+}
+
+void FmtCrashMessageImpl(const char* filename, unsigned int line_num, const char* function, fmt::string_view format, const fmt::format_args& args) noexcept {
+#ifndef __OPENORBIS__
+    if (!logging_instance || !logging_instance->file_backend)
+        return;
+    char buffer[2048];
+    const auto result = fmt::vformat_to_n(buffer, sizeof(buffer) - 1, format, args);
+    const std::size_t length = (std::min)(result.size, sizeof(buffer) - 1);
+    buffer[length] = '\0';
+    const Entry e{
+        .message = buffer,
+        .message_len = length,
+        .timestamp = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - logging_instance->time_origin),
+        .log_class = Class::Common,
+        .log_level = Level::Critical,
+        .filename = TrimSourcePath(filename),
+        .function = function,
+        .line_num = line_num,
+    };
+    logging_instance->file_backend->Write(e);
+    logging_instance->file_backend->Flush();
+#endif
 }
 
 void SetGlobalFilter(const Filter& filter) {

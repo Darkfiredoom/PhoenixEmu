@@ -950,6 +950,63 @@ IDXGIAdapter3* FindDxgiAdapter(const Device& device) {
 } // Anonymous namespace
 #endif
 
+std::vector<std::string> DescribeMemory(const Device& device) {
+    std::vector<std::string> lines;
+    const Common::ProcessMemoryUsage process = Common::GetProcessMemoryUsage();
+    lines.push_back(fmt::format(
+        "process commit {} MiB, working set {} MiB (private {} MiB), system commit {} of {} MiB",
+        process.commit >> 20, process.working_set >> 20, process.private_working_set >> 20,
+        process.system_commit >> 20, process.system_commit_limit >> 20));
+#ifdef _WIN32
+    // This process's use of the card's memory (local) and of system memory for the GPU
+    // (non-local: host memory types, and what the OS moved out of video memory).
+    IDXGIAdapter3* const adapter = FindDxgiAdapter(device);
+    DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+    DXGI_QUERY_VIDEO_MEMORY_INFO non_local{};
+    if (adapter != nullptr &&
+        SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) &&
+        SUCCEEDED(
+            adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &non_local))) {
+        lines.push_back(fmt::format("DXGI local {} of {} MiB, non-local {} of {} MiB",
+                                    local.CurrentUsage >> 20, local.Budget >> 20,
+                                    non_local.CurrentUsage >> 20, non_local.Budget >> 20));
+    }
+#endif
+    const VmaAllocator allocator = device.GetAllocator();
+    const VkPhysicalDeviceMemoryProperties* properties{};
+    vmaGetMemoryProperties(allocator, &properties);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+    vmaGetHeapBudgets(allocator, budgets.data());
+    std::string heaps;
+    for (u32 heap = 0; heap < properties->memoryHeapCount; ++heap) {
+        const VmaBudget& budget = budgets[heap];
+        fmt::format_to(std::back_inserter(heaps), "{}{} ({}): driver {} of {} MiB, VMA {}/{} MiB",
+                       heap == 0 ? "" : "; ", heap,
+                       (properties->memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0
+                           ? "local"
+                           : "host",
+                       budget.usage >> 20, budget.budget >> 20,
+                       budget.statistics.allocationBytes >> 20,
+                       budget.statistics.blockBytes >> 20);
+    }
+    lines.push_back("heaps " + heaps);
+    VmaTotalStatistics stats{};
+    vmaCalculateStatistics(allocator, &stats);
+    std::string types;
+    for (u32 type = 0; type < properties->memoryTypeCount; ++type) {
+        const VmaStatistics& s = stats.memoryType[type].statistics;
+        if (s.blockCount == 0) {
+            continue;
+        }
+        fmt::format_to(std::back_inserter(types), "{}{} (heap {}, flags {:#x}): {} allocs {}/{} MiB",
+                       types.empty() ? "" : "; ", type, properties->memoryTypes[type].heapIndex,
+                       static_cast<u32>(properties->memoryTypes[type].propertyFlags),
+                       s.allocationCount, s.allocationBytes >> 20, s.blockBytes >> 20);
+    }
+    lines.push_back("types " + types);
+    return lines;
+}
+
 void LogMemoryTrace(const Device& device) {
     const Common::ProcessMemoryUsage process = Common::GetProcessMemoryUsage();
     LOG_INFO(Render_Vulkan,

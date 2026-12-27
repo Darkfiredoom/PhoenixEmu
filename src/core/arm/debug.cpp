@@ -82,17 +82,11 @@ constexpr std::array<u64, 2> SegmentBases{
     0x7100000000ULL,
 };
 
-void SymbolicateBacktrace(Kernel::KProcess* process, std::vector<BacktraceEntry>& out) {
-    auto modules = FindModules(process);
+using ModuleMap = Loader::AppLoader::Modules;
+using SymbolMap = std::map<std::string, Symbols::Symbols>;
 
-    const bool is_64 = process->Is64Bit();
-
-    std::map<std::string, Symbols::Symbols> symbols;
-    for (const auto& module : modules) {
-        symbols.insert_or_assign(module.second,
-                                 Symbols::GetSymbols(module.first, process->GetMemory(), is_64));
-    }
-
+void SymbolicateBacktrace(const ModuleMap& modules, const SymbolMap& symbols, bool is_64,
+                          std::vector<BacktraceEntry>& out) {
     for (auto& entry : out) {
         VAddr base = 0;
         for (auto iter = modules.rbegin(); iter != modules.rend(); ++iter) {
@@ -121,8 +115,21 @@ void SymbolicateBacktrace(Kernel::KProcess* process, std::vector<BacktraceEntry>
     }
 }
 
-std::vector<BacktraceEntry> GetAArch64Backtrace(Kernel::KProcess* process,
-                                                const Kernel::Svc::ThreadContext& ctx) {
+void SymbolicateBacktrace(Kernel::KProcess* process, std::vector<BacktraceEntry>& out) {
+    const auto modules = FindModules(process);
+    const bool is_64 = process->Is64Bit();
+
+    SymbolMap symbols;
+    for (const auto& module : modules) {
+        symbols.insert_or_assign(module.second,
+                                 Symbols::GetSymbols(module.first, process->GetMemory(), is_64));
+    }
+
+    SymbolicateBacktrace(modules, symbols, is_64, out);
+}
+
+std::vector<BacktraceEntry> UnwindAArch64(Kernel::KProcess* process,
+                                          const Kernel::Svc::ThreadContext& ctx) {
     std::vector<BacktraceEntry> out;
     auto& memory = process->GetMemory();
     auto pc = ctx.pc, lr = ctx.lr, fp = ctx.fp;
@@ -142,13 +149,11 @@ std::vector<BacktraceEntry> GetAArch64Backtrace(Kernel::KProcess* process,
         fp = memory.Read64(fp);
     }
 
-    SymbolicateBacktrace(process, out);
-
     return out;
 }
 
-std::vector<BacktraceEntry> GetAArch32Backtrace(Kernel::KProcess* process,
-                                                const Kernel::Svc::ThreadContext& ctx) {
+std::vector<BacktraceEntry> UnwindAArch32(Kernel::KProcess* process,
+                                          const Kernel::Svc::ThreadContext& ctx) {
     std::vector<BacktraceEntry> out;
     auto& memory = process->GetMemory();
     auto pc = ctx.pc, lr = ctx.lr, fp = ctx.fp;
@@ -168,8 +173,20 @@ std::vector<BacktraceEntry> GetAArch32Backtrace(Kernel::KProcess* process,
         fp = memory.Read32(fp);
     }
 
-    SymbolicateBacktrace(process, out);
+    return out;
+}
 
+std::vector<BacktraceEntry> GetAArch64Backtrace(Kernel::KProcess* process,
+                                                const Kernel::Svc::ThreadContext& ctx) {
+    auto out = UnwindAArch64(process, ctx);
+    SymbolicateBacktrace(process, out);
+    return out;
+}
+
+std::vector<BacktraceEntry> GetAArch32Backtrace(Kernel::KProcess* process,
+                                                const Kernel::Svc::ThreadContext& ctx) {
+    auto out = UnwindAArch32(process, ctx);
+    SymbolicateBacktrace(process, out);
     return out;
 }
 
@@ -352,6 +369,33 @@ std::vector<BacktraceEntry> GetBacktraceFromContext(Kernel::KProcess* process,
 std::vector<BacktraceEntry> GetBacktrace(const Kernel::KThread* thread) {
     Kernel::Svc::ThreadContext ctx = thread->GetContext();
     return GetBacktraceFromContext(thread->GetOwnerProcess(), ctx);
+}
+
+std::vector<std::vector<BacktraceEntry>> GetBacktraces(
+    Kernel::KProcess* process, std::span<const Kernel::KThread* const> threads) {
+    std::vector<std::vector<BacktraceEntry>> out;
+    out.reserve(threads.size());
+    if (threads.empty()) {
+        return out;
+    }
+
+    const auto modules = FindModules(process);
+    const bool is_64 = process->Is64Bit();
+
+    SymbolMap symbols;
+    for (const auto& module : modules) {
+        symbols.insert_or_assign(module.second,
+                                 Symbols::GetSymbols(module.first, process->GetMemory(), is_64));
+    }
+
+    for (const Kernel::KThread* thread : threads) {
+        Kernel::Svc::ThreadContext ctx = thread->GetContext();
+        auto backtrace = is_64 ? UnwindAArch64(process, ctx) : UnwindAArch32(process, ctx);
+        SymbolicateBacktrace(modules, symbols, is_64, backtrace);
+        out.push_back(std::move(backtrace));
+    }
+
+    return out;
 }
 
 } // namespace Core

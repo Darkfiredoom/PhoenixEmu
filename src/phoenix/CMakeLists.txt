@@ -23,6 +23,16 @@ add_executable(phoenix
     about_dialog.cpp
     about_dialog.h
     aboutdialog.ui
+    automatic_reports_dialog.cpp
+    automatic_reports_dialog.h
+    bug_report_dialog.cpp
+    bug_report_dialog.h
+    bug_report_privacy.cpp
+    bug_report_privacy.h
+    bug_reporter.cpp
+    bug_reporter.h
+    sent_reports.cpp
+    sent_reports.h
     amiibo_library.cpp
     amiibo_library.h
     compatibility_report.cpp

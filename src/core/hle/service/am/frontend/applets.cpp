@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cstring>
+#include <mutex>
+#include <unordered_map>
 
 #include "common/assert.h"
+#include "common/nx2_activity.h"
 #include "core/core.h"
 #include "core/frontend/applets/cabinet.h"
 #include "core/frontend/applets/controller.h"
@@ -34,11 +37,32 @@
 
 namespace Service::AM::Frontend {
 
+namespace {
+
+std::mutex picture_holds_mutex;
+std::unordered_map<const FrontendApplet*, Common::Nx2Activity::PictureHold> picture_holds;
+
+void ReleasePicture(const FrontendApplet* applet) {
+    std::scoped_lock lock{picture_holds_mutex};
+    picture_holds.erase(applet);
+}
+
+} // Anonymous namespace
+
 FrontendApplet::FrontendApplet(Core::System& system_, std::shared_ptr<Applet> applet_,
                                LibraryAppletMode applet_mode_)
     : system{system_}, applet{std::move(applet_)}, applet_mode{applet_mode_} {}
 
-FrontendApplet::~FrontendApplet() = default;
+FrontendApplet::~FrontendApplet() {
+    ReleasePicture(this);
+}
+
+void FrontendApplet::HoldPicture() {
+    if (applet_mode == LibraryAppletMode::AllForeground) {
+        std::scoped_lock lock{picture_holds_mutex};
+        picture_holds[this].Begin();
+    }
+}
 
 void FrontendApplet::Initialize() {
     std::shared_ptr<IStorage> common = PopInData();
@@ -72,6 +96,7 @@ void FrontendApplet::PushInteractiveOutData(std::shared_ptr<IStorage> storage) {
 }
 
 void FrontendApplet::Exit() {
+    ReleasePicture(this);
     auto applet_ = applet.lock();
     {
         std::scoped_lock lk{applet_->lock};

@@ -23,6 +23,9 @@ public:
     /// config file could not be written (the change is undone).
     bool SetAddonEnabled(u64 title_id, const std::string& name, bool enabled);
 
+    /// Turns automatic bug reports on or off and records that the player was asked.
+    void SaveAutomaticReports(bool on);
+
     void ReadQtControlPlayerValues(std::size_t player_index);
     void SaveQtControlPlayerValues(std::size_t player_index);
 

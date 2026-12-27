@@ -15,6 +15,7 @@
 #include "audio_core/audio_core.h"
 #include "common/fs/fs.h"
 #include "common/logging.h"
+#include "common/nx2_activity.h"
 #include "common/nx2_sampler.h"
 #include "common/adpf.h"
 #include "common/settings.h"
@@ -29,6 +30,8 @@
 #include "core/cpu_manager.h"
 #include "core/debugger/debugger.h"
 #include "core/debugger/nx2_debug_tools.h"
+#include "core/debugger/nx2_report_text.h"
+#include "core/debugger/nx2_session_use.h"
 #include "core/device_memory.h"
 #include "core/file_sys/card_image.h"
 #include "core/file_sys/content_archive.h"
@@ -445,6 +448,10 @@ struct System::Impl {
         }
 
         LOG_INFO(Core, "Loading {} ({:016X}) ...", name, params.program_id);
+        Common::Nx2Activity::BeginSession(
+            fmt::format("Started loading {:016X}", params.program_id));
+        Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::Loading);
+        Nx2Debug::NoteSettings();
 
         // Expose program id to dump sites and other global readers.
         Settings::SetCurrentProgramID(params.program_id);
@@ -547,6 +554,7 @@ struct System::Impl {
             Common::Log::Stop(); // flushes the log files
         };
         step("begin");
+        Nx2Debug::SessionUse::BeginTeardown();
         debug_service.reset();
         SetShuttingDown(true);
         Common::ADPF::Shutdown();
@@ -583,6 +591,8 @@ struct System::Impl {
             kernel.CloseServices();
             kernel.WaitForGuestServices();
         }
+        // A bug report still reading the game goes on with the state freed below.
+        Nx2Debug::SessionUse::WaitForAll();
         services.reset();
         applet_manager.DropPendingProcess();
         step("stopping the CPU cores");
@@ -629,6 +639,8 @@ struct System::Impl {
 
         // The back releases its core when it stops; this covers a back that never got to.
         Common::ReleaseGpuBackCore();
+        Nx2Debug::SessionUse::EndTeardown();
+        Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::None);
         step("done");
     }
 
@@ -800,7 +812,13 @@ void System::InitializeDebugger() {
 
 SystemResultStatus System::Load(Frontend::EmuWindow& emu_window, const std::string& filepath,
                                 Service::AM::FrontendAppletParameters& params) {
-    return impl->Load(*this, emu_window, filepath, params);
+    const auto result = impl->Load(*this, emu_window, filepath, params);
+    if (result != SystemResultStatus::Success) {
+        Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::None);
+        Common::Nx2Activity::AddEvent(
+            fmt::format("Loading failed: result {}", static_cast<u32>(result)));
+    }
+    return result;
 }
 
 bool System::IsPoweredOn() const {
@@ -1217,6 +1235,7 @@ void System::NotifyApplicationChanged(u64 program_id) {
 }
 
 void System::ApplySettings() {
+    Nx2Debug::NoteSettings();
     impl->RefreshTime(*this);
 
     if (IsPoweredOn()) {

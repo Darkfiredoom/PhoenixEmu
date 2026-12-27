@@ -51,6 +51,16 @@ add_library(
     dkb_cpu_trace.h
     nx2_sampler.cpp
     nx2_sampler.h
+    code_module.cpp
+    code_module.h
+    crash_record.cpp
+    crash_record.h
+    jit_symbols.cpp
+    jit_symbols.h
+    nx2_activity.cpp
+    nx2_activity.h
+    nx2_module_table.h
+    nx2_stack_snapshot.cpp
     dynamic_library.cpp
     dynamic_library.h
     elf.h
@@ -185,7 +195,9 @@ set_source_files_properties(zbic_compression.cpp PROPERTIES
 
 if(WIN32)
     target_sources(common PRIVATE windows/timer_resolution.cpp
-        windows/timer_resolution.h)
+        windows/timer_resolution.h
+        windows/crash_handler.cpp
+        windows/crash_handler.h)
     target_link_libraries(common PRIVATE dxgi ntdll)
 endif()
 

@@ -308,7 +308,9 @@ public:
                            FormatType format_type) const;
 
     /// Reports a device loss.
-    void ReportLoss(std::source_location location = std::source_location::current()) const;
+    /// code: what an automatic report says when no driver call returned the loss.
+    void ReportLoss(std::source_location location = std::source_location::current(),
+                    const char* code = "") const;
 
     u32 GetMaxTexelBufferElements() const {
         return properties.properties.limits.maxTexelBufferElements;

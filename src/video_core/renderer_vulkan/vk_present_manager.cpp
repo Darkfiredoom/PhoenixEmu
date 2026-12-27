@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "common/display_hdr.h"
+#include "common/nx2_activity.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/frontend/emu_window.h"
@@ -180,16 +181,20 @@ Frame* PresentManager::GetRenderFrame() {
     VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::PresentWait};
     // Wait for free presentation frames
     std::unique_lock lock{free_mutex};
+    const auto waiting = std::chrono::steady_clock::now();
     free_cv.wait(lock, [this] { return !free_queue.empty(); });
+    Common::Nx2Activity::NoteDisplayWait(Common::Nx2Activity::DisplayWait::FreeFrame, waiting);
 
     // Take the frame from the queue
     Frame* frame = free_queue.front();
     free_queue.pop_front();
 
     // Wait for the presentation to be finished so all frame resources are free
+    const auto done_wait = std::chrono::steady_clock::now();
     if (frame->present_done.Wait() == VK_ERROR_DEVICE_LOST) {
         device.ReportLoss();
     }
+    Common::Nx2Activity::NoteDisplayWait(Common::Nx2Activity::DisplayWait::FreeFrame, done_wait);
     frame->present_done.Reset();
     frame->color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     frame->game_frame_presents = 1;

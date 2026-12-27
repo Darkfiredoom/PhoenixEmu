@@ -10,6 +10,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "common/common_funcs.h"
 #include "common/common_types.h"
@@ -28,6 +30,12 @@ struct RendererDeviceInfo {
     std::string model;
     std::string driver;
     std::string api;
+    /// Vulkan only, for bug reports: the API version, device-local memory, the device's
+    /// extensions and the features PhoenixEmu checks.
+    std::string api_version;
+    u64 device_local_memory{};
+    std::vector<std::string> extensions;
+    std::vector<std::pair<std::string, bool>> features;
 };
 
 enum class FrameGenState : u8 {
@@ -101,6 +109,11 @@ public:
 
     /// Whether the game-specific upscaler runs, which one and at what sizes
     [[nodiscard]] virtual UpscalerStatus GetUpscalerStatus() const {
+        return {};
+    }
+
+    /// The GPU memory in use, a line per heap group. Can wait for the allocator's lock.
+    [[nodiscard]] virtual std::vector<std::string> DescribeMemory() const {
         return {};
     }
 

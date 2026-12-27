@@ -32,6 +32,10 @@ public:
     ScopedSystemTestContext(const ScopedSystemTestContext&) = delete;
     ScopedSystemTestContext& operator=(const ScopedSystemTestContext&) = delete;
 
+    [[nodiscard]] const std::filesystem::path& Directory() const {
+        return directory;
+    }
+
 private:
     const std::filesystem::path previous_nand =
         Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir);

@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <condition_variable>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -244,12 +245,29 @@ struct KernelCore::Impl {
 
         hardware_timer->Finalize();
         hardware_timer.reset();
+
+        // Servers may run again, for the next process.
+        std::scoped_lock lk{server_lock};
+        services_closed = false;
+        guest_services = 0;
     }
 
     void CloseServices() {
-        // Ensures all servers gracefully shutdown.
-        std::scoped_lock lk{server_lock};
-        server_managers.clear();
+        // Ensures all servers gracefully shutdown. They are stopped without the server lock held:
+        // the services on guest cores all run on core 3, so one still starting would block that
+        // core on the lock in RunServer, and the servers waited on here could never stop (a close
+        // while the boot shader cache loads starts the guest cores just then). Servers that start
+        // from now on are refused.
+        std::vector<std::unique_ptr<Service::ServerManager>> managers;
+        {
+            std::scoped_lock lk{server_lock};
+            services_closed = true;
+            managers = std::move(server_managers);
+            server_managers.clear();
+        }
+        for (auto& manager : managers) {
+            manager.reset();
+        }
     }
 
     void InitializePhysicalCores() {
@@ -855,6 +873,9 @@ struct KernelCore::Impl {
 
     std::mutex server_lock;
     std::vector<std::unique_ptr<Service::ServerManager>> server_managers;
+    bool services_closed{}; ///< Set once CloseServices ran, guarded by server_lock
+    u32 guest_services{};   ///< On the guest cores and not returned yet, guarded by server_lock
+    std::condition_variable guest_services_changed;
 
     std::array<std::optional<Kernel::PhysicalCore>, Core::Hardware::NUM_CPU_CORES> cores;
 
@@ -928,6 +949,14 @@ void KernelCore::Shutdown() {
 
 void KernelCore::CloseServices() {
     impl->CloseServices();
+}
+
+void KernelCore::WaitForGuestServices() {
+    using namespace std::chrono_literals;
+    std::unique_lock lk{impl->server_lock};
+    if (!impl->guest_services_changed.wait_for(lk, 2s, [&] { return impl->guest_services == 0; })) {
+        LOG_WARNING(Kernel, "{} services did not return at shutdown", impl->guest_services);
+    }
 }
 
 const KResourceLimit* KernelCore::GetSystemResourceLimit() const {
@@ -1067,7 +1096,7 @@ void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_mana
 
     {
         std::scoped_lock lk{impl->server_lock};
-        if (impl->is_shutting_down) {
+        if (impl->is_shutting_down || impl->services_closed) {
             return;
         }
 
@@ -1185,10 +1214,21 @@ void KernelCore::RunOnGuestCoreProcess(std::string&& process_name, std::function
     KScopedResourceReservation thread_reservation(*this, process, LimitableResource::ThreadCountMax);
     ASSERT(thread_reservation.Succeeded());
 
+    {
+        std::scoped_lock lk{impl->server_lock};
+        ++impl->guest_services;
+    }
+    auto run = [this, func_ = std::move(func)] {
+        func_();
+        std::scoped_lock lk{impl->server_lock};
+        --impl->guest_services;
+        impl->guest_services_changed.notify_all();
+    };
+
     // Initialize the thread.
     KThread* thread = KThread::Create(*this);
     ASSERT(R_SUCCEEDED(KThread::InitializeServiceThread(
-        System(), thread, std::move(func), ServiceThreadPriority, ServiceThreadCore, process)));
+        System(), thread, std::move(run), ServiceThreadPriority, ServiceThreadCore, process)));
 
     // Commit the thread reservation.
     thread_reservation.Commit();

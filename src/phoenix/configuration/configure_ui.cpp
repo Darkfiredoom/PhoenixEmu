@@ -111,6 +111,11 @@ ConfigureUi::ConfigureUi(Core::System& system_, QWidget* parent)
 
     PopulateResolutionComboBox(ui->screenshot_height, this);
 
+    // Fullscreen when a game starts: can be changed during a game; the window follows it once the
+    // game stops.
+    fullscreen_box = new QCheckBox(tr("Fullscreen when a game starts"), this);
+    ui->verticalLayout_2->addWidget(fullscreen_box);
+
     // Sounds: the click and start chime, the home screen hum, and their volume.
     {
         auto* const sounds = new QGroupBox(tr("Sounds"), this);
@@ -201,6 +206,7 @@ ConfigureUi::~ConfigureUi() = default;
 void ConfigureUi::ApplyConfiguration() {
     UISettings::values.theme =
         ui->theme_combobox->itemData(ui->theme_combobox->currentIndex()).toString().toStdString();
+    UISettings::values.fullscreen = fullscreen_box->isChecked();
     UISettings::values.show_session_timer = ui->show_session_timer->isChecked();
     UISettings::values.show_add_ons = ui->show_add_ons->isChecked();
     UISettings::values.show_size = ui->show_size->isChecked();
@@ -236,6 +242,7 @@ void ConfigureUi::SetConfiguration() {
         ui->theme_combobox->findData(QString::fromStdString(UISettings::values.theme)));
     ui->language_combobox->setCurrentIndex(ui->language_combobox->findData(
         QString::fromStdString(UISettings::values.language.GetValue())));
+    fullscreen_box->setChecked(UISettings::values.fullscreen.GetValue());
     ui->show_session_timer->setChecked(UISettings::values.show_session_timer.GetValue());
     ui->show_add_ons->setChecked(UISettings::values.show_add_ons.GetValue());
     ui->show_size->setChecked(UISettings::values.show_size.GetValue());

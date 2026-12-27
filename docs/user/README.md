@@ -20,7 +20,7 @@ A copy of this handbook is [available online](https://git.eden-emu.dev/eden-emu/
 - **[Graphics](Graphics.md)**
 - **[Installing Mods](./Mods.md)**
 - **[Data, Savefiles and Storage](Storage.md)**
-- **[Orphaned Profiles](Orphaned.md)**
+- **[Saves that aren't linked to a user](Orphaned.md)**
 - **[Troubleshooting](./Troubleshoot.md)**
 - **[Using Amiibo](./UsingAmiibo.md)**
 - **[Using Cheats](./UsingCheats.md)**

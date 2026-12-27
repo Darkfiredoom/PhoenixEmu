@@ -13,7 +13,9 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QStatusBar>
+#include <QTimer>
 #include <QWindow>
 
 #include "common/logging.h"
@@ -322,6 +324,16 @@ void PerformanceOverlay::UpdateStats(const Core::PerfStatsResults& results,
         const QRect area = Area();
         LOG_INFO(Frontend, "Performance bar at {},{} {}x{} over the game picture at {},{} {}x{}",
                  x(), y(), width(), height(), area.x(), area.y(), area.width(), area.height());
+    }
+}
+
+void PerformanceOverlay::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    // A Wayland configure sent before the compositor saw the latest height carries the old one, and
+    // Qt applies it even to a fixed size.
+    if (event->spontaneous() && size() != minimumSize() &&
+        QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        QTimer::singleShot(0, this, [this] { resize(minimumSize()); });
     }
 }
 

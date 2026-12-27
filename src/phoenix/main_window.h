@@ -719,6 +719,8 @@ private:
 
     // Whether emulation is currently running in phoenix.
     bool emulation_running = false;
+    /// "Fullscreen when a game starts" as set during a game, until the game stops.
+    std::optional<bool> next_start_fullscreen;
     std::optional<CompatibilityReporting::Session> report_session;
     bool boot_in_progress = false;
     bool close_pending = false;

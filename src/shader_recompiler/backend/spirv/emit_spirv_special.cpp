@@ -135,7 +135,6 @@ void AlphaTest(EmitContext& ctx) {
     ctx.OpKill();
     ctx.AddLabel(true_label);
 }
-} // Anonymous namespace
 
 /// The viewport is added to the layer the shader writes, which is 0 when it writes none.
 void SetViewportRelativeLayer(EmitContext& ctx) {
@@ -143,6 +142,7 @@ void SetViewportRelativeLayer(EmitContext& ctx) {
         ctx.OpStore(ctx.layer, ctx.u32_zero_value);
     }
 }
+} // Anonymous namespace
 
 void EmitPrologue(EmitContext& ctx) {
     if (ctx.stage == Stage::Fragment && ctx.runtime_info.dual_source_blend) {

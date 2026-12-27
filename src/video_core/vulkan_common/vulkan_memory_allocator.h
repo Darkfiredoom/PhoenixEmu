@@ -221,4 +221,7 @@ void NoteImageFreed(VmaAllocator allocator, VmaAllocation allocation) noexcept;
     /// heaps and memory types against what the driver reports (EDEN_NX2_MEM_TRACE).
     void LogMemoryTrace(const Device& device);
 
+    /// The same lines as LogMemoryTrace, for a bug report.
+    [[nodiscard]] std::vector<std::string> DescribeMemory(const Device& device);
+
 } // namespace Vulkan

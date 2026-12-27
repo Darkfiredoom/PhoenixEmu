@@ -3,6 +3,7 @@
 
 #include <memory>
 #include "ui_configure_debug_tab.h"
+#include "phoenix/automatic_reports_dialog.h"
 #include "phoenix/configuration/configure_cpu_debug.h"
 #include "phoenix/configuration/configure_debug.h"
 #include "phoenix/configuration/configure_debug_tab.h"
@@ -15,6 +16,8 @@ ConfigureDebugTab::ConfigureDebugTab(const Core::System& system_, QWidget* paren
 
     ui->tabWidget->addTab(debug_tab.get(), tr("Debug"));
     ui->tabWidget->addTab(cpu_debug_tab.get(), tr("CPU"));
+    bug_reports_tab = new AutomaticReportsWidget(this);
+    ui->tabWidget->addTab(bug_reports_tab, tr("Bug Reports"));
 
     SetConfiguration();
 }
@@ -30,6 +33,10 @@ void ConfigureDebugTab::SetCurrentIndex(int index) {
     ui->tabWidget->setCurrentIndex(index);
 }
 
+bool ConfigureDebugTab::AutomaticReportsEnabled() const {
+    return bug_reports_tab && bug_reports_tab->AutomaticReportsEnabled();
+}
+
 void ConfigureDebugTab::changeEvent(QEvent* event) {
     if (event->type() == QEvent::LanguageChange) {
         RetranslateUI();
@@ -40,6 +47,11 @@ void ConfigureDebugTab::changeEvent(QEvent* event) {
 
 void ConfigureDebugTab::RetranslateUI() {
     ui->retranslateUi(this);
+    ui->tabWidget->setTabText(2, tr("Bug Reports"));
 }
 
-void ConfigureDebugTab::SetConfiguration() {}
+void ConfigureDebugTab::SetConfiguration() {
+    if (bug_reports_tab) {
+        bug_reports_tab->SetConfiguration();
+    }
+}

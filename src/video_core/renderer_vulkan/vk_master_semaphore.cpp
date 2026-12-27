@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <ranges>
+#include "common/nx2_activity.h"
 #include <stop_token>
 #include <thread>
 #include "common/settings.h"
@@ -78,6 +79,7 @@ void MasterSemaphore::Refresh() {
         }
     } while (!gpu_tick.compare_exchange_weak(this_tick, counter, std::memory_order_release,
                                              std::memory_order_relaxed));
+    Common::Nx2Activity::NoteGpuTick(counter);
 }
 
 void MasterSemaphore::Wait(u64 tick) {
@@ -88,6 +90,7 @@ void MasterSemaphore::Wait(u64 tick) {
         }
 
         const VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::GpuWait};
+        const Common::Nx2Activity::WorkScope waiting{Common::Nx2Activity::Work::GpuWait, tick};
         u64 last_tick = gpu_tick.load(std::memory_order_relaxed);
         while (gpu_tick.load(std::memory_order_acquire) < tick) {
             gpu_tick.wait(last_tick, std::memory_order_acquire);
@@ -110,6 +113,7 @@ void MasterSemaphore::Wait(u64 tick) {
 
     // If none of the above is hit, fallback to a regular wait
     const VideoCommon::Nx2Profile::Scope scope{VideoCommon::Nx2Profile::Zone::GpuWait};
+    const Common::Nx2Activity::WorkScope waiting{Common::Nx2Activity::Work::GpuWait, tick};
     try {
         constexpr u64 WAIT_SLICE_NS = 100'000'000ULL;
         const u64 known_at_start = KnownGpuTick();
@@ -150,6 +154,7 @@ VkResult MasterSemaphore::SubmitQueue(vk::CommandBuffer& cmdbuf, vk::CommandBuff
         ? SubmitQueueTimeline(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, host_tick)
         : SubmitQueueFence(cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, host_tick);
     if (result == VK_SUCCESS) {
+        Common::Nx2Activity::NoteSubmit(host_tick, signal_semaphore != VK_NULL_HANDLE);
         u64 previous = queue_submitted_tick.load(std::memory_order_relaxed);
         while (previous < host_tick &&
                !queue_submitted_tick.compare_exchange_weak(previous, host_tick,
@@ -426,6 +431,7 @@ void MasterSemaphore::WaitThread(std::stop_token token) {
             std::scoped_lock lock{free_mutex};
             free_queue.push_front(std::move(fence));
             gpu_tick.store(host_tick, std::memory_order_release);
+            Common::Nx2Activity::NoteGpuTick(host_tick);
         }
         gpu_tick.notify_one();
     }

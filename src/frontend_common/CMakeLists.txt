@@ -20,7 +20,13 @@ add_library(frontend_common STATIC
     pkmod.h pkmod.cpp
     nx_archive.h nx_archive.cpp
     save_recovery.cpp
-    save_recovery.h)
+    save_recovery.h
+    automatic_report.cpp
+    automatic_report.h
+    bug_report_outcome.cpp
+    bug_report_outcome.h
+    bug_report_upload.cpp
+    bug_report_upload.h)
 
 if (ENABLE_UPDATE_CHECKER)
     target_link_libraries(frontend_common PRIVATE httplib::httplib)
@@ -28,8 +34,8 @@ if (ENABLE_UPDATE_CHECKER)
     target_sources(frontend_common PRIVATE
         update_checker.cpp
         update_checker.h)
-    target_link_libraries(frontend_common PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 endif()
+target_link_libraries(frontend_common PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 
 create_target_directory_groups(frontend_common)
 target_link_libraries(frontend_common

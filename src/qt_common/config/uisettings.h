@@ -349,6 +349,10 @@ struct Values {
     bool configuration_applied;
     bool reset_to_defaults;
     bool shortcut_already_warned{false};
+
+    // Bug reports (appended so existing offsets stay the same)
+    Setting<bool> automatic_reports{linkage, false, "automatic_reports", Category::Ui};
+    Setting<bool> automatic_reports_asked{linkage, false, "automatic_reports_asked", Category::Ui};
 };
 
 extern Values values;

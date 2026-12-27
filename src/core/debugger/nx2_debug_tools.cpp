@@ -25,6 +25,7 @@
 #include "common/stb.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/debugger/nx2_bug_bundle.h"
 #include "core/debugger/nx2_debug_server.h"
 #include "core/debugger/nx2_debug_tools.h"
 #include "core/frontend/framebuffer_layout.h"
@@ -162,15 +163,20 @@ bool IsVulkan() {
 
 /// Waits for a future in short slices so a stopping server does not wait out the timeout.
 template <typename T>
-bool WaitReady(const ToolState& state, std::future<T>& future, std::chrono::milliseconds timeout) {
+bool WaitReady(const std::atomic<bool>& stop, std::future<T>& future,
+               std::chrono::milliseconds timeout) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     while (future.wait_for(50ms) != std::future_status::ready) {
-        if (state.stopping.load(std::memory_order_relaxed) ||
-            std::chrono::steady_clock::now() >= deadline) {
+        if (stop.load(std::memory_order_relaxed) || std::chrono::steady_clock::now() >= deadline) {
             return false;
         }
     }
     return true;
+}
+
+template <typename T>
+bool WaitReady(const ToolState& state, std::future<T>& future, std::chrono::milliseconds timeout) {
+    return WaitReady(state.stopping, future, timeout);
 }
 
 void AppendPng(void* context, void* data, int size) {
@@ -249,11 +255,13 @@ json FrameTimes(ToolState& state, const json& params) {
 
 } // Anonymous namespace
 
-json ReadFrameTimes(u64 before, u64 after, u64 begin_ns, u64 end_ns, double refresh_hz) {
+json ReadFrameTimes(u64 before, u64 after, u64 begin_ns, u64 end_ns, double refresh_hz,
+                    size_t recent_limit, std::vector<s64>* presents_ns) {
     const u64 capacity = g_nx2_present_times_ns.size();
     bool truncated = after < before || after - before > capacity;
     const u64 first = (std::max)(before + 1, after > capacity ? after - capacity + 1 : u64{1});
     std::vector<double> intervals;
+    std::vector<s64> presents;
     u64 previous = 0;
     for (u64 frame = after; frame >= first; --frame) {
         const u64 timestamp =
@@ -266,15 +274,21 @@ json ReadFrameTimes(u64 before, u64 after, u64 begin_ns, u64 end_ns, double refr
         }
         if (previous != 0 && timestamp > previous) {
             intervals.clear();
+            presents.clear();
         } else if (previous != 0) {
             intervals.push_back(static_cast<double>(previous - timestamp) / 1'000'000.0);
         }
+        presents.push_back(static_cast<s64>(timestamp));
         previous = timestamp;
     }
 
     std::ranges::reverse(intervals);
+    if (presents_ns != nullptr) {
+        presents_ns->assign(presents.rbegin(), presents.rend());
+    }
     json recent = json::array();
-    for (size_t i = intervals.size() > 120 ? intervals.size() - 120 : 0; i < intervals.size(); ++i) {
+    for (size_t i = intervals.size() > recent_limit ? intervals.size() - recent_limit : 0;
+         i < intervals.size(); ++i) {
         recent.push_back(std::round(intervals[i] * 10.0) / 10.0);
     }
     std::ranges::sort(intervals);
@@ -330,24 +344,21 @@ json ReadFrameTimes(u64 before, u64 after, u64 begin_ns, u64 end_ns, double refr
             {"truncated", truncated}};
 }
 
-namespace {
-
-json Screenshot(ToolState& state, const json& params) {
-    auto& renderer = state.system.GPU().Renderer();
+Png CaptureScreenshot(System& system, u32 height, std::chrono::seconds timeout,
+                      const std::atomic<bool>& stop) {
+    auto& renderer = system.GPU().Renderer();
     if (renderer.IsScreenshotPending()) {
         throw std::runtime_error{"a screenshot is already pending: no frame was presented since"};
     }
-    const u32 height = Param<u32>(params, "height", 720, 144, 2160);
     const auto layout = Layout::DefaultFrameLayout(height * 16 / 9, height);
     const auto pixels = std::make_shared<std::vector<u8>>(size_t{layout.width} * layout.height * 4);
     const auto done = std::make_shared<std::promise<bool>>();
     auto future = done->get_future();
     renderer.RequestScreenshot(
         pixels->data(), [pixels, done](bool invert_y) { done->set_value(invert_y); }, layout);
-    const int timeout = Param<int>(params, "timeout_s", 5, 1, 30);
-    if (!WaitReady(state, future, std::chrono::seconds{timeout})) {
-        throw std::runtime_error{
-            fmt::format("no frame was presented within {} s (paused or loading?)", timeout)};
+    if (!WaitReady(stop, future, timeout)) {
+        throw std::runtime_error{fmt::format(
+            "no frame was presented within {} s (paused or loading?)", timeout.count())};
     }
     const bool invert_y = future.get();
     std::vector<u8> rgb(size_t{layout.width} * layout.height * 3);
@@ -360,13 +371,23 @@ json Screenshot(ToolState& state, const json& params) {
             target[2] = source[0];
         }
     }
-    std::vector<u8> png;
-    if (!stbi_write_png_to_func(AppendPng, &png, static_cast<int>(layout.width),
+    Png png{.bytes = {}, .width = layout.width, .height = layout.height};
+    if (!stbi_write_png_to_func(AppendPng, &png.bytes, static_cast<int>(layout.width),
                                 static_cast<int>(layout.height), 3, rgb.data(),
                                 static_cast<int>(layout.width * 3))) {
         throw std::runtime_error{"PNG encoding failed"};
     }
-    json result = {{"width", layout.width}, {"height", layout.height}};
+    return png;
+}
+
+namespace {
+
+json Screenshot(ToolState& state, const json& params) {
+    const Png shot = CaptureScreenshot(
+        state.system, Param<u32>(params, "height", 720, 144, 2160),
+        std::chrono::seconds{Param<int>(params, "timeout_s", 5, 1, 30)}, state.stopping);
+    const std::vector<u8>& png = shot.bytes;
+    json result = {{"width", shot.width}, {"height", shot.height}};
     if (params.value("save", false)) {
         std::filesystem::create_directories(state.dump_directory);
         const auto path =
@@ -433,9 +454,11 @@ json CaptureFrame(ToolState& state, const json& params) {
     std::filesystem::create_directories(directory);
     const bool sampled = params.value("sampled", false);
     const bool buffers = params.value("buffers", false);
+    const bool shaders = params.value("shaders", false);
     const int timeout = Param<int>(params, "timeout_s", 120, 1, 600);
     VideoCore::Nx2Debug::RequestCapture(
-        {.id = id, .directory = directory, .sampled = sampled, .buffers = buffers});
+        {.id = id, .directory = directory, .sampled = sampled, .buffers = buffers,
+         .shaders = shaders});
     const auto finished = VideoCore::Nx2Debug::WaitCapture(id, std::chrono::seconds{timeout});
     if (!finished) {
         VideoCore::Nx2Debug::CancelCapture(id);
@@ -475,6 +498,7 @@ json CaptureFrame(ToolState& state, const json& params) {
         {"directory", directory.generic_string()},
         {"sampled", sampled},
         {"buffers", buffers},
+        {"shaders", shaders},
         {"frame", std::move(frame)},
         {"summary", std::move(summary)},
         {"kinds", std::move(kinds)},
@@ -482,6 +506,28 @@ json CaptureFrame(ToolState& state, const json& params) {
         {"entries", std::move(entries)},
         {"index_command",
          fmt::format("python3 -I tools/nx2/frame_dump_index.py \"{}\"", directory.generic_string())},
+    };
+}
+
+json CaptureBundle(ToolState& state, const json& params) {
+    BugBundle bundle{
+        state.system,
+        {.trigger = "debug_server",
+         .directory = state.dump_directory / "bug-reports",
+         .size_limit = Param<u64>(params, "size_limit_mib", BugBundle::DEFAULT_SIZE_LIMIT >> 20, 1,
+                                  256)
+                       << 20,
+         .capture_timeout = std::chrono::seconds{Param<int>(params, "timeout_s", 90, 5, 600)}}};
+    bundle.Capture(state.stopping);
+    const BugBundle::Result result = bundle.Write(params.value("description", std::string{}));
+    return {
+        {"path", result.path.generic_string()},
+        {"bytes", result.bytes},
+        {"dropped", result.dropped},
+        {"frame_error", result.frame_error},
+        {"manifest", result.manifest},
+        {"index_command", fmt::format("python3 -I tools/nx2/bundle_index.py \"{}\"",
+                                      result.path.generic_string())},
     };
 }
 
@@ -777,6 +823,7 @@ Handlers MakeHandlers(const std::shared_ptr<ToolState>& state) {
         {"log_tail", handler(LogTail)},
         {"log_filter", handler(LogFilter)},
         {"capture_frame", handler(CaptureFrame)},
+        {"capture_bundle", handler(CaptureBundle)},
         {"reject_shaders", handler(RejectShaders)},
         {"sample", handler(SampleThreads)},
         {"speed_limit", handler(SpeedLimit)},

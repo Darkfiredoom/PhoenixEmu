@@ -54,6 +54,7 @@
 #endif
 
 class QtConfig;
+class BugReporter;
 class EmuThread;
 class GameList;
 class GImageInfo;
@@ -338,6 +339,8 @@ private:
     void AllowOSSleep();
 
     bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params);
+    void UpdateBugReportGame(u64 program_id);
+    void OnStartupBugReports();
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal);
     void BootGameFromList(const QString& filename, StartGameType with_config);
@@ -722,6 +725,8 @@ private:
     /// "Fullscreen when a game starts" as set during a game, until the game stops.
     std::optional<bool> next_start_fullscreen;
     std::optional<CompatibilityReporting::Session> report_session;
+    std::unique_ptr<BugReporter> bug_reporter;
+    std::string last_launch_failure_reason;
     bool boot_in_progress = false;
     bool close_pending = false;
     // The path to the game currently running

@@ -82,6 +82,7 @@ private slots:
 signals:
     void LanguageChanged(const QString& locale);
     void ExternalContentDirsChanged();
+    void AutomaticReportsChanged(bool on);
 
 private:
     void changeEvent(QEvent* event) override;

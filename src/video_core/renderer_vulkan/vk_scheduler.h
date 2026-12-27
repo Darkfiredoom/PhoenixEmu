@@ -616,6 +616,9 @@ private:
     Common::DkbFrameTrace::RateLimit trace_gpu_rate;
     u64 trace_gpu_tick{};
     u64 trace_frame_end{};
+    s64 trace_frame_end_ns{};
+    s64 trace_sample_begin_ns{};
+    s64 trace_sample_end_ns{};
     u64 trace_sample_frame{};
     u32 trace_gpu_count{};
     u64 trace_gpu_skipped{};

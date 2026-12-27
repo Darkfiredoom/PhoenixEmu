@@ -27,6 +27,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/dkb_cpu_trace.h"
+#include "common/nx2_activity.h"
 #include "common/thread.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/gpu_wait_stats.h"
@@ -130,8 +131,11 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
       upload_batch{std::make_unique<UploadBatch>()},
       reordered_uploads{std::make_unique<ReorderedUploadBatch>()} {
 
-    if (Common::DkbFrameTrace::Enabled()) {
-        vk::CmdTrace::g_on = true;
+    {
+        const bool dkb = Common::DkbFrameTrace::Enabled();
+        if (dkb) {
+            vk::CmdTrace::g_on = true;
+        }
         const auto physical = device.GetPhysical();
         trace_timestamp_bits =
             physical.GetQueueFamilyProperties()[device.GetGraphicsFamily()].timestampValidBits;
@@ -147,19 +151,21 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
                     .pipelineStatistics = 0,
                 });
                 trace_submissions.resize(TraceMaxSubmissions);
-                trace_work_pool = device.GetLogical().CreateQueryPool({
-                    .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
-                    .pNext = nullptr,
-                    .flags = 0,
-                    .queryType = VK_QUERY_TYPE_TIMESTAMP,
-                    .queryCount = TraceMaxWork * 2,
-                    .pipelineStatistics = 0,
-                });
-                trace_work_items.resize(TraceMaxWork);
+                if (dkb) {
+                    trace_work_pool = device.GetLogical().CreateQueryPool({
+                        .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                        .pNext = nullptr,
+                        .flags = 0,
+                        .queryType = VK_QUERY_TYPE_TIMESTAMP,
+                        .queryCount = TraceMaxWork * 2,
+                        .pipelineStatistics = 0,
+                    });
+                    trace_work_items.resize(TraceMaxWork);
+                }
             } catch (const vk::Exception& error) {
                 LOG_WARNING(Render_Vulkan, "DKB gpu_timestamp unavailable: {}", error.what());
             }
-        } else {
+        } else if (dkb) {
             LOG_INFO(Render_Vulkan, "DKB gpu_timestamp unsupported: valid_bits={} period_ns={}",
                      trace_timestamp_bits, trace_timestamp_period);
         }
@@ -562,9 +568,10 @@ void Scheduler::WaitWorker() {
 }
 
 void Scheduler::MarkFrameEnd(u64 frame) {
-    if (Common::DkbFrameTrace::Enabled()) {
-        Record([this, frame](vk::CommandBuffer) { trace_frame_end = frame; });
-    }
+    Record([this, frame, now_ns = Common::Nx2Activity::NowNs()](vk::CommandBuffer) {
+        trace_frame_end = frame;
+        trace_frame_end_ns = now_ns;
+    });
 }
 
 void Scheduler::DispatchWork() {
@@ -1186,6 +1193,10 @@ void Scheduler::TraceGpuSubmission() {
                   results[0].timestamp, results[trace_gpu_count * 2 - 1].timestamp,
                   trace_timestamp_bits)) * trace_timestamp_period / 1e6
             : -1.0;
+        if (trace_gpu_skipped == 0 && total_ms > 0.0) {
+            Common::Nx2Activity::NoteGpuSample({trace_sample_begin_ns, trace_sample_end_ns,
+                                                static_cast<s64>(total_ms * 1e6)});
+        }
         LOG_INFO(Render_Vulkan,
                  "DKB gpu_frame renderer_frame={} last_submission_tick={} "
                  "gpu_frame_span_ms={:.3f} gpu_submission_sum_ms={:.3f} "
@@ -1358,10 +1369,12 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             if (trace_gpu_sampling) {
                 trace_gpu_pending = true;
                 trace_gpu_sampling = false;
+                trace_sample_end_ns = trace_frame_end_ns;
             }
             if (trace_query_pool && !trace_gpu_failed && !trace_gpu_pending &&
                 trace_gpu_rate.Ready(std::chrono::steady_clock::now())) {
                 trace_sample_frame = trace_frame_end + 1;
+                trace_sample_begin_ns = trace_frame_end_ns;
                 trace_gpu_sampling = true;
             }
             trace_frame_end = 0;

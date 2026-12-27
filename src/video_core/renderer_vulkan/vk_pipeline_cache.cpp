@@ -46,6 +46,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_perf.h"
+#include "video_core/nx2_refused_shaders.h"
 #include "core/file_sys/nx2_shader_extract.h"
 #include "video_core/nx2_precompile.h"
 #include "video_core/vulkan_common/vulkan_host_allocator.h"
@@ -3321,7 +3322,14 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         Shader::Maxwell::Flow::CFG cfg(env, pools.flow_block, cfg_offset, index == 0);
         if (!uses_vertex_a || index != 1) {
             // Normal path
-            programs[index] = TranslateProgram(pools.inst, pools.block, env, cfg, host_info);
+            try {
+                programs[index] = TranslateProgram(pools.inst, pools.block, env, cfg, host_info);
+            } catch (const Shader::Exception& exception) {
+                VideoCore::Nx2RefusedShaders::Get().Note(
+                    {.shader_hash = key.unique_hashes[index], .stage = env.ShaderStage()},
+                    exception.what());
+                throw;
+            }
         } else {
             // VertexB path when VertexA is present.
             auto& program_va{programs[0]};
@@ -4158,6 +4166,8 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
     }
     LOG_ERROR(Render_Vulkan, "Compute pipeline compilation failed shader={:#016x} pipeline={:#016x}: {}",
               key.unique_hash, key.Hash(), exception.what());
+    VideoCore::Nx2RefusedShaders::Get().Note(
+        {.shader_hash = key.unique_hash, .stage = Shader::Stage::Compute}, exception.what());
     return {.failure = exception.what()};
 }
 

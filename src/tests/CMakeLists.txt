@@ -27,6 +27,13 @@ add_executable(tests
     core/nx2_streamplay.cpp
     core/nx2_video_ready.cpp
     core/nx2_debug_server.cpp
+    core/nx2_zip.cpp
+    core/nx2_report_parts.cpp
+    core/nx2_report_text.cpp
+    core/nx2_freeze_watch.cpp
+    common/crash_record.cpp
+    frontend_common/automatic_report.cpp
+    frontend_common/bug_report_upload.cpp
     core/nx2_present_pacer.cpp
     common/display_hdr.cpp
     common/dkb_cpu_trace.cpp
@@ -240,7 +247,12 @@ if (TARGET dynarmic::dynarmic)
 endif()
 
 target_compile_definitions(tests PRIVATE
-    LICHII_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures")
+    LICHII_NX_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/core/nx_fixtures"
+    CRASH_HELPER="${CMAKE_BINARY_DIR}/bin/crash_helper${CMAKE_EXECUTABLE_SUFFIX}")
+
+add_executable(crash_helper common/crash_helper.cpp)
+target_link_libraries(crash_helper PRIVATE common)
+add_dependencies(tests crash_helper)
 
 add_test(NAME tests COMMAND tests)
 

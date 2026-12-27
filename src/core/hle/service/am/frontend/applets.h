@@ -65,6 +65,10 @@ public:
         return applet_mode;
     }
 
+    /// Until Exit, the game may show nothing new while the applet waits for the player. It goes on
+    /// beside the other modes, such as an inline keyboard, which can also stay hidden for long.
+    void HoldPicture();
+
     bool IsInitialized() const {
         return initialized;
     }

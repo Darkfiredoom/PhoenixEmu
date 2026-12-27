@@ -6,6 +6,7 @@
 #include <memory>
 #include <QWidget>
 
+class AutomaticReportsWidget;
 class ConfigureDebug;
 class ConfigureCpuDebug;
 
@@ -27,6 +28,7 @@ public:
     void ApplyConfiguration();
 
     void SetCurrentIndex(int index);
+    bool AutomaticReportsEnabled() const;
 
 private:
     void changeEvent(QEvent* event) override;
@@ -38,4 +40,5 @@ private:
 
     std::unique_ptr<ConfigureDebug> debug_tab;
     std::unique_ptr<ConfigureCpuDebug> cpu_debug_tab;
+    AutomaticReportsWidget* bug_reports_tab{};
 };

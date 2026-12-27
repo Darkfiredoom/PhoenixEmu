@@ -4,9 +4,13 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <variant>
 #include "common/assert.h"
 
+#include "common/nx2_activity.h"
 #include "common/polyfill_thread.h"
 #include "common/settings.h"
 #include "video_core/host1x/codecs/h264.h"
@@ -16,6 +20,28 @@
 #include "video_core/host1x/nvdec.h"
 
 namespace Tegra::Host1x {
+
+namespace {
+
+std::mutex activity_mutex;
+std::unordered_map<const Nvdec*, std::unique_ptr<Common::Nx2Activity::Meter>> activity_meters;
+
+Common::Nx2Activity::Meter& ActivityOf(const Nvdec* self) {
+    std::scoped_lock lock{activity_mutex};
+    auto& meter = activity_meters[self];
+    if (!meter) {
+        meter = std::make_unique<Common::Nx2Activity::Meter>(
+            "video decoder", "nvdec", Common::Nx2Activity::Meter::Labels{"frames"});
+    }
+    return *meter;
+}
+
+void ForgetActivity(const Nvdec* self) {
+    std::scoped_lock lock{activity_mutex};
+    activity_meters.erase(self);
+}
+
+} // Anonymous namespace
 
 #define NVDEC_REG_INDEX(field_name)                                                                \
     (offsetof(NvdecCommon::NvdecRegisters, field_name) / sizeof(u64))
@@ -27,12 +53,14 @@ Nvdec::Nvdec(Host1x& host1x_, s32 id_, u32 syncpt)
 {
     LOG_INFO(HW_GPU, "Created nvdec {}", id);
     host1x.frame_queue.Open(id);
+    ActivityOf(this);
 }
 
 Nvdec::~Nvdec() {
     StopThread();
     LOG_INFO(HW_GPU, "Destroying nvdec {}", id);
     host1x.frame_queue.Close(id);
+    ForgetActivity(this);
 }
 
 void Nvdec::ProcessMethod(u32 method, u32 argument) {
@@ -64,6 +92,7 @@ void Nvdec::CreateDecoder(NvdecCommon::VideoCodec codec) {
             break;
         }
         LOG_INFO(HW_GPU, "Created decoder {} for id {}", codec, id);
+        ActivityOf(this).Rename(fmt::format("nvdec {} {}", id, codec));
     }
 }
 
@@ -74,6 +103,9 @@ void Nvdec::Execute() {
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
         return;
     }
+    ActivityOf(this).Add(0);
+    ActivityOf(this).Touch();
+    const Common::Nx2Activity::WorkScope decoding{Common::Nx2Activity::Work::VideoDecode};
     if (auto* h264 = std::get_if<Decoders::H264>(&decoder)) {
         h264->Decode();
     } else if (auto* vp8 = std::get_if<Decoders::VP8>(&decoder)) {

@@ -17,8 +17,10 @@
 
 #include "common/logging.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "shader_recompiler/exception.h"
 #include "shader_recompiler/frontend/ir/program.h"
 #include "shader_recompiler/runtime_info.h"
+#include "video_core/nx2_refused_shaders.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -138,8 +140,14 @@ inline std::vector<u32> EmitPipelineShader(const Shader::Profile& profile,
                                            Shader::IR::Program& program,
                                            Shader::Backend::Bindings& binding, u64 shader_hash,
                                            std::span<const u32> reference = {}) {
-    std::vector<u32> code{
-        Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, program, binding)};
+    std::vector<u32> code;
+    try {
+        code = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, program, binding);
+    } catch (const Shader::Exception& exception) {
+        VideoCore::Nx2RefusedShaders::Get().Note(
+            {.shader_hash = shader_hash, .stage = program.stage}, exception.what());
+        throw;
+    }
     if (!reference.empty() && !std::ranges::equal(code, reference)) {
         LOG_ERROR(Render_Vulkan,
                   "Nx2Perf async_pipelines: shader {:016x} worker SPIR-V differs; "

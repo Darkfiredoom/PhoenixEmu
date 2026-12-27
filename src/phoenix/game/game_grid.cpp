@@ -18,6 +18,7 @@
 #include "phoenix/game/game_card.h"
 #include "phoenix/game/game_grid.h"
 #include "phoenix/game/paper_chrome.h"
+#include "phoenix/game/paper_style.h"
 #include "phoenix/util/phoenix_theme.h"
 
 GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
@@ -37,7 +38,7 @@ GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
     setContextMenuPolicy(Qt::CustomContextMenu);
     setFrameShape(QFrame::NoFrame);
     viewport()->setAutoFillBackground(false);
-    setStyleSheet(QStringLiteral("QListView{ background: #110D0A; border: none; }"));
+    ApplyPaperTheme();
 
     setSpacing(10);
     setWordWrap(true);
@@ -51,6 +52,12 @@ GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
         viewport()->update();
     });
     setViewportMargins(0, PaperChrome::TopInset, 0, PaperChrome::BottomInset);
+}
+
+void GameGrid::ApplyPaperTheme() {
+    m_theme_generation = PhoenixTheme::Generation();
+    setStyleSheet(PhoenixTheme::Transform(
+        QStringLiteral("QListView { background: #110D0A; border: none; outline: 0; }")));
 }
 
 void GameGrid::updateGeometries() {
@@ -130,18 +137,18 @@ void GameGrid::UpdateIconSize() {
     } else if (UISettings::values.show_game_name) {
         switch (icon_size) {
         case 128:
-            heightMargin = 65;
+            heightMargin = 78;
             break;
         case 0:
             widthMargin = 120;
             heightMargin = 120;
             break;
         case 64:
-            heightMargin = 77;
+            heightMargin = 90;
             break;
         case 32:
         case 256:
-            heightMargin = 81;
+            heightMargin = 94;
             break;
         }
     } else {
@@ -189,24 +196,39 @@ QRectF CartridgeIn(const QRect& card, int icon_size) {
 } // Anonymous namespace
 
 void GameGrid::paintEvent(QPaintEvent* event) {
+    if (m_theme_generation != PhoenixTheme::Generation()) {
+        ApplyPaperTheme();
+    }
     if (m_chrome != nullptr) {
         m_chrome->SetSelectedGame(currentIndex());
         m_chrome->Relayout();
     }
     const QRect area = viewport()->rect();
-    const bool is_cartridge = GameCard::CurrentStyle() == GameCard::Style::Cartridge;
-    if (!is_cartridge || model() == nullptr) {
+    int total = 0;
+    int visible = 0;
+    if (model() != nullptr) {
+        total = model()->rowCount();
+        for (int row = 0; row < total; ++row) {
+            visible += isRowHidden(row) ? 0 : 1;
+        }
+    }
+    if (visible == 0) {
         QPainter painter{viewport()};
         painter.setRenderHint(QPainter::Antialiasing);
-        const QColor bg = PhoenixTheme::Recolor(QColor(0x11, 0x0D, 0x0A));
-        painter.fillRect(area, bg);
-        QRadialGradient glow{QPointF(area.left() + area.width() * 0.12, area.top()),
-                           std::max(area.width(), area.height()) * 0.55};
-        QColor ember_glow = PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F));
-        ember_glow.setAlpha(28);
-        glow.setColorAt(0.0, ember_glow);
-        glow.setColorAt(1.0, QColor(ember_glow.red(), ember_glow.green(), ember_glow.blue(), 0));
-        painter.fillRect(area, glow);
+        Paper::PaintGround(painter, area);
+        Paper::PaintEmptyState(painter, area,
+                               total == 0 ? tr("Your library is empty")
+                                          : tr("No games match your search"),
+                               total == 0
+                                   ? tr("Add a folder with games with the + button at the top right.")
+                                   : tr("Try a different name, or clear the search with Esc."));
+        return;
+    }
+    const bool is_cartridge = GameCard::CurrentStyle() == GameCard::Style::Cartridge;
+    if (!is_cartridge) {
+        QPainter painter{viewport()};
+        painter.setRenderHint(QPainter::Antialiasing);
+        Paper::PaintGround(painter, area);
         painter.end();
         QListView::paintEvent(event);
         return;
@@ -244,46 +266,31 @@ void GameGrid::paintEvent(QPaintEvent* event) {
     {
         QPainter painter{viewport()};
         painter.setRenderHint(QPainter::Antialiasing);
-        // The ground, warmed by a faint ember glow at the top left.
-        painter.fillRect(area, PhoenixTheme::Recolor(QColor(0x0E, 0x0B, 0x09)));
-        QRadialGradient glow{QPointF(area.left() + area.width() * 0.1, area.top()), area.width() * 0.5};
-        glow.setColorAt(0, QColor(0xFF, 0x5A, 0x1F, 34));
-        glow.setColorAt(1, QColor(0xFF, 0x5A, 0x1F, 0));
-        painter.fillRect(area, glow);
+        Paper::PaintGround(painter, area);
         if (!rack.isNull()) {
             // The rack round every slot (it scrolls with them), screws at its top corners.
-            const QRectF panel = rack.adjusted(-22, -24, 22, 20);
-            QLinearGradient fill{panel.topLeft(), panel.bottomLeft()};
-            fill.setColorAt(0, QColor(0x2A, 0x20, 0x19));
-            fill.setColorAt(1, QColor(0x17, 0x11, 0x0D));
-            painter.setPen(QPen(QColor(0x3A, 0x2E, 0x25), 1.2));
-            painter.setBrush(fill);
-            painter.drawRoundedRect(panel, 22, 22);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(0xFF, 0xC2, 0x3D, 220));
-            painter.drawEllipse(QPointF(panel.left() + 18, panel.top() + 16), 4, 4);
-            painter.drawEllipse(QPointF(panel.right() - 18, panel.top() + 16), 4, 4);
+            Paper::PaintRack(painter, rack.adjusted(-22, -24, 22, 20));
         }
-        const QColor ember = PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F));
+        const QColor ember = Paper::Ember();
         for (const Slot& s : cart_slots) {
             if (s.picked) {
-                for (int i = 1; i <= 4; ++i) {
-                    painter.setPen(QPen(QColor(0xFF, 0x6A, 0x2A, 60 - i * 12), 2));
+                for (int i = 1; i <= 3; ++i) {
+                    painter.setPen(QPen(Paper::WithAlpha(ember, 60 - i * 14), 2));
                     painter.setBrush(Qt::NoBrush);
-                    painter.drawRoundedRect(s.slot.adjusted(-i * 1.5, -i * 1.5, i * 1.5, i * 1.5),
+                    painter.drawRoundedRect(s.slot.adjusted(-i * 1.6, -i * 1.6, i * 1.6, i * 1.6),
                                             16 + i, 16 + i);
                 }
             }
-            painter.setPen(s.picked ? QPen(ember, 2.5) : QPen(QColor(0x2A, 0x21, 0x1B), 1));
-            painter.setBrush(QColor(0x12, 0x0E, 0x0B));
+            painter.setPen(s.picked ? QPen(ember, 2.5) : QPen(Paper::BorderSoft(), 1));
+            painter.setBrush(PhoenixTheme::Recolor(QColor(0x12, 0x0E, 0x0B)));
             painter.drawRoundedRect(s.slot, 16, 16);
             // The cartridge's shadow in the slot.
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(0, 0, 0, 120));
+            painter.setBrush(QColor(0, 0, 0, 110));
             painter.drawRoundedRect(s.cart.adjusted(4, 8, 2, 6), 10, 10);
             if (named) {
                 const QRectF plate{s.slot.left() + 10, s.cart.bottom() + 10, s.slot.width() - 20, 26};
-                painter.setBrush(QColor(0x2A, 0x21, 0x1B));
+                painter.setBrush(PhoenixTheme::Recolor(QColor(0x2A, 0x21, 0x1B)));
                 painter.drawRoundedRect(plate, 8, 8);
             }
         }
@@ -294,26 +301,7 @@ void GameGrid::paintEvent(QPaintEvent* event) {
     if (!play.isNull() && play.intersects(QRectF(area))) {
         QPainter painter{viewport()};
         painter.setRenderHint(QPainter::Antialiasing);
-        QLinearGradient fill{play.topLeft(), play.topRight()};
-        fill.setColorAt(0, PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F)));
-        fill.setColorAt(1, PhoenixTheme::Recolor(QColor(0xFF, 0x8A, 0x3D)));
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(fill);
-        painter.drawRoundedRect(play, play.height() / 2, play.height() / 2);
-        QPainterPath triangle;
-        const QPointF at{play.left() + 14, play.center().y()};
-        triangle.moveTo(at + QPointF(-3.5, -5));
-        triangle.lineTo(at + QPointF(5, 0));
-        triangle.lineTo(at + QPointF(-3.5, 5));
-        triangle.closeSubpath();
-        painter.setBrush(Qt::white);
-        painter.drawPath(triangle);
-        QFont font = painter.font();
-        font.setPixelSize(12);
-        font.setWeight(QFont::Black);
-        painter.setFont(font);
-        painter.setPen(Qt::white);
-        painter.drawText(play.adjusted(14, 0, 0, 0), Qt::AlignCenter, tr("Play"));
+        Paper::PaintPlayPill(painter, play, tr("Play"));
     }
 }
 

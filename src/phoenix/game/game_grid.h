@@ -6,6 +6,8 @@
 #include <QListView>
 #include <QString>
 
+#include "common/common_types.h"
+
 class GameCard;
 class GameListModel;
 class PaperChrome;
@@ -37,9 +39,11 @@ protected:
     void updateGeometries() override;
 
 private:
+    void ApplyPaperTheme();
     /// The Play button under the picked cartridge, in the viewport.
     [[nodiscard]] QRectF PlayRect() const;
     GameCard* m_gameCard = nullptr;
     PaperChrome* m_chrome = nullptr;
+    u32 m_theme_generation{UINT32_MAX};
     bool m_updating_geometries = false;
 };

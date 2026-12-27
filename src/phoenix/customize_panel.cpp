@@ -30,6 +30,7 @@
 #include "common/settings.h"
 #include "qt_common/game_list/case_art.h"
 #include "phoenix/customize_panel.h"
+#include "phoenix/game/paper_icons.h"
 #include "phoenix/util/phoenix_theme.h"
 #include "qt_common/config/uisettings.h"
 
@@ -76,6 +77,13 @@ public:
 private:
     QWidget* follower;
 };
+
+/// A quiet label inside the Customize panel's sections.
+QLabel* MutedLabel(const QString& text) {
+    auto* const label = new QLabel(text);
+    label->setObjectName(QStringLiteral("CustomizeLabel"));
+    return label;
+}
 
 constexpr int SwatchSize = 30;
 constexpr int SwatchesPerRow = 6;
@@ -212,13 +220,16 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
     outer->setSpacing(0);
 
     auto* const header = new QHBoxLayout;
-    header->setContentsMargins(16, 12, 10, 8);
+    header->setContentsMargins(16, 14, 12, 10);
     auto* const title = new QLabel(tr("Customize"));
     title->setObjectName(QStringLiteral("CustomizePanelTitle"));
     auto* const close = new QToolButton;
-    close->setText(QStringLiteral("✕"));
+    close->setObjectName(QStringLiteral("PanelClose"));
+    close->setIcon(PaperViewIcon(11));
+    close->setIconSize(QSize(12, 12));
     close->setToolTip(tr("Close"));
-    close->setAutoRaise(true);
+    close->setCursor(Qt::PointingHandCursor);
+    close->setFixedSize(28, 28);
     connect(close, &QToolButton::clicked, this, &CustomizePanel::CloseRequested);
     header->addWidget(title, 1);
     header->addWidget(close);
@@ -236,8 +247,8 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
     body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* const layout = new QVBoxLayout(body);
     layout->setSizeConstraint(QLayout::SetNoConstraint);
-    layout->setContentsMargins(16, 4, 16, 16);
-    layout->setSpacing(6);
+    layout->setContentsMargins(16, 6, 16, 16);
+    layout->setSpacing(8);
     scroll->setWidget(body);
     outer->addWidget(scroll, 1);
 
@@ -263,6 +274,7 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
         s->addWidget(theme_box);
 
         theme_colours = new QWidget;
+        theme_colours->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const colours = new QVBoxLayout(theme_colours);
         colours->setContentsMargins(0, 0, 0, 0);
         colours->setSpacing(4);
@@ -272,11 +284,11 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
         background_row.get = [] { return UISettings::values.theme_background.GetValue(); };
         background_row.set = [](const std::string& v) { UISettings::values.theme_background = v; };
         background_row.fallback = PhoenixTheme::DefaultBackground;
-        colours->addWidget(new QLabel(tr("Accent colour")));
+        colours->addWidget(MutedLabel(tr("Accent colour")));
         ColourSwatches(colours, accent_row, AccentPresets(), tr("Accent colour"));
-        colours->addWidget(new QLabel(tr("Window colour")));
+        colours->addWidget(MutedLabel(tr("Window colour")));
         ColourSwatches(colours, background_row, BackgroundPresets(), tr("Window colour"));
-        colours->addWidget(new QLabel(tr("Button shape")));
+        colours->addWidget(MutedLabel(tr("Button shape")));
         shape_group = Segments(colours, {tr("Pills"), tr("Soft"), tr("Square")}, [this](int id) {
             UISettings::values.theme_shape = static_cast<u32>(id);
             Changed(true);
@@ -300,6 +312,7 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
                               });
 
         picture_page = new QWidget;
+        picture_page->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const picture = new QVBoxLayout(picture_page);
         picture->setContentsMargins(0, 4, 0, 0);
         picture_preview = new QLabel;
@@ -310,8 +323,9 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
         auto* const choose = new QPushButton(tr("Choose Picture..."));
         connect(choose, &QPushButton::clicked, this, &CustomizePanel::ChoosePicture);
         picture->addWidget(choose);
-        picture->addWidget(new QLabel(tr("Recent pictures")));
+        picture->addWidget(MutedLabel(tr("Recent pictures")));
         recent_row = new QWidget;
+        recent_row->setObjectName(QStringLiteral("CustomizeGroup"));
         new QHBoxLayout(recent_row);
         recent_row->layout()->setContentsMargins(0, 0, 0, 0);
         recent_row->layout()->setSpacing(6);
@@ -319,9 +333,10 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
         s->addWidget(picture_page);
 
         solid_page = new QWidget;
+        solid_page->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const solid = new QHBoxLayout(solid_page);
         solid->setContentsMargins(0, 4, 0, 0);
-        solid->addWidget(new QLabel(tr("Colour")));
+        solid->addWidget(MutedLabel(tr("Colour")));
         solid_button = ColourButton(
             tr("Background colour"), [] { return UISettings::values.home_bg_color.GetValue(); },
             [](const std::string& v) { UISettings::values.home_bg_color = v; });
@@ -329,6 +344,7 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
         s->addWidget(solid_page);
 
         gradient_page = new QWidget;
+        gradient_page->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const gradient = new QVBoxLayout(gradient_page);
         gradient->setContentsMargins(0, 4, 0, 0);
         auto* const ends = new QHBoxLayout;
@@ -363,17 +379,18 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
         animate_box = Check(s, tr("Animate the background"),
                             [](bool on) { UISettings::values.home_anim_enabled = on; });
         animation_options = new QWidget;
+        animation_options->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const a = new QVBoxLayout(animation_options);
         a->setContentsMargins(0, 0, 0, 0);
         a->setSpacing(6);
         rays_box = Check(a, tr("Sunbeams"), [](bool on) { UISettings::values.home_anim_rays = on; });
-        a->addWidget(new QLabel(tr("Particles")));
+        a->addWidget(MutedLabel(tr("Particles")));
         particles_group =
             Segments(a, {tr("None"), tr("Dust"), tr("Embers"), tr("Both")}, [this](int id) {
                 UISettings::values.home_anim_particles = static_cast<u32>(id);
                 Changed();
             });
-        a->addWidget(new QLabel(tr("Particle motion")));
+        a->addWidget(MutedLabel(tr("Particle motion")));
         motion_group =
             Segments(a, {tr("Natural"), tr("Rise"), tr("Fall"), tr("Swirl")}, [this](int id) {
                 UISettings::values.home_anim_motion = static_cast<u32>(id);
@@ -398,7 +415,7 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
     // --- Games ---
     {
         QVBoxLayout* const s = add_section(tr("Games"));
-        s->addWidget(new QLabel(tr("Display mode")));
+        s->addWidget(MutedLabel(tr("Display mode")));
         mode_group = Segments(s, {tr("List"), tr("Grid"), tr("Home"), tr("Switch 2")},
                               [this](int id) {
             if (set_mode) {
@@ -408,15 +425,16 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
         });
         details_box = Check(s, tr("Show the picked game's details beside the games"),
                             [](bool on) { UISettings::values.show_game_details = on; });
-        s->addWidget(new QLabel(tr("Game cards")));
+        s->addWidget(MutedLabel(tr("Game cards")));
         cards_group = Segments(s, {tr("Plain"), tr("Badge"), tr("Cartridge"), tr("Case")},
                                [this](int id) {
             UISettings::values.game_card_style = static_cast<u32>(id);
             Changed();
         });
         // Case scans the player gathered: Cases/<game>/... and Banner/<game>.jpg.
-        s->addWidget(new QLabel(tr("Case art folder")));
+        s->addWidget(MutedLabel(tr("Case art folder")));
         case_art_label = new QLabel;
+        case_art_label->setObjectName(QStringLiteral("CustomizeLabel"));
         case_art_label->setWordWrap(true);
         case_art_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         case_art_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -459,27 +477,29 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
 
         // The home view's carousel.
         carousel_options = new QWidget;
+        carousel_options->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const c = new QVBoxLayout(carousel_options);
         c->setContentsMargins(0, 4, 0, 0);
         c->setSpacing(6);
-        c->addWidget(new QLabel(tr("Home layout")));
+        c->addWidget(MutedLabel(tr("Home layout")));
         layout_group = Segments(c, {tr("Stack"), tr("Row"), tr("Shelf"), tr("Library")},
                                 [this](int id) {
             UISettings::values.carousel_layout = static_cast<u32>(id);
             Changed();
         });
         stack_options = new QWidget;
+        stack_options->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const st = new QVBoxLayout(stack_options);
         st->setContentsMargins(0, 0, 0, 0);
         st->setSpacing(6);
-        st->addWidget(new QLabel(tr("Card size")));
+        st->addWidget(MutedLabel(tr("Card size")));
         card_size_group = Segments(st, {tr("Full"), QStringLiteral("3/4"), QStringLiteral("2/3"),
                                         QStringLiteral("1/2"), QStringLiteral("1/3")},
                                    [this](int id) {
                                        UISettings::values.carousel_card_size = static_cast<u32>(id);
                                        Changed();
                                    });
-        st->addWidget(new QLabel(tr("Cards per side")));
+        st->addWidget(MutedLabel(tr("Cards per side")));
         side_count_group = Segments(st, {QStringLiteral("3"), QStringLiteral("4"), QStringLiteral("5"),
                                          QStringLiteral("6"), QStringLiteral("7"), QStringLiteral("8")},
                                     [this](int id) {
@@ -500,9 +520,10 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
 
         // The list and the grid.
         icon_options = new QWidget;
+        icon_options->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const ic = new QVBoxLayout(icon_options);
         ic->setContentsMargins(0, 4, 0, 0);
-        ic->addWidget(new QLabel(tr("Icon size")));
+        ic->addWidget(MutedLabel(tr("Icon size")));
         icon_size_group = Segments(ic, {tr("Off"), QStringLiteral("32"), QStringLiteral("64"),
                                         QStringLiteral("128"), QStringLiteral("256")},
                                    [this](int id) {
@@ -518,7 +539,7 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
     // --- Switch 2 HOME Menu ---
     {
         QVBoxLayout* const s = add_section(tr("Switch 2 HOME Menu"));
-        s->addWidget(new QLabel(tr("HOME Menu applet")));
+        s->addWidget(MutedLabel(tr("HOME Menu applet")));
         home_menu_mode_group = Segments(
             s, {tr("Custom (Switch 2)"), tr("Firmware"), tr("Off")}, [this](int id) {
                 Settings::values.home_menu_applet_mode = static_cast<Settings::AppletMode>(id);
@@ -526,9 +547,10 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
             });
 
         home_menu_theme_options = new QWidget;
+        home_menu_theme_options->setObjectName(QStringLiteral("CustomizeGroup"));
         auto* const th = new QVBoxLayout(home_menu_theme_options);
         th->setContentsMargins(0, 4, 0, 0);
-        th->addWidget(new QLabel(tr("Switch 2 HOME theme")));
+        th->addWidget(MutedLabel(tr("Switch 2 HOME theme")));
         home_menu_theme_group = Segments(th, {tr("Dark"), tr("Light")}, [this](int id) {
             UISettings::values.switch2_home_dark_theme = (id == 0);
             Changed();
@@ -567,9 +589,11 @@ CustomizePanel::CustomizePanel(std::function<void(bool)> apply_,
 
 QWidget* CustomizePanel::Section(const QString& title) {
     auto* const section = new QWidget;
+    section->setObjectName(QStringLiteral("CustomizeSection"));
+    section->setAttribute(Qt::WA_StyledBackground, true);
     auto* const layout = new QVBoxLayout(section);
-    layout->setContentsMargins(0, 10, 0, 4);
-    layout->setSpacing(6);
+    layout->setContentsMargins(12, 10, 12, 12);
+    layout->setSpacing(8);
     auto* const label = new QLabel(title);
     label->setObjectName(QStringLiteral("CustomizeSectionTitle"));
     layout->addWidget(label);
@@ -603,7 +627,7 @@ QButtonGroup* CustomizePanel::Segments(QVBoxLayout* layout, const std::vector<QS
 void CustomizePanel::ColourSwatches(QVBoxLayout* layout, ColourRow& row,
                                     const std::vector<Swatch>& presets, const QString& title) {
     auto* const grid = new QGridLayout;
-    grid->setSpacing(2);
+    grid->setSpacing(4);
     const auto make_button = [](const QString& name) {
         auto* const button = new QToolButton;
         button->setObjectName(QStringLiteral("CustomizeSwatch"));
@@ -643,8 +667,9 @@ QSlider* CustomizePanel::LabelledSlider(QVBoxLayout* layout, const QString& name
                                         const std::function<void(int)>& changed,
                                         QLabel** value_label) {
     auto* const top = new QHBoxLayout;
-    top->addWidget(new QLabel(name), 1);
+    top->addWidget(MutedLabel(name), 1);
     auto* const value = new QLabel;
+    value->setObjectName(QStringLiteral("CustomizeValue"));
     top->addWidget(value);
     layout->addLayout(top);
     auto* const slider = new QSlider(Qt::Horizontal);
@@ -666,6 +691,7 @@ QCheckBox* CustomizePanel::Check(QVBoxLayout* layout, const QString& name,
     // The box and its text apart, so a long text wraps inside the panel instead of widening it.
     // Clicking the text toggles the box, as a checkbox's own text does.
     auto* const row = new QWidget;
+    row->setObjectName(QStringLiteral("CustomizeRow"));
     auto* const row_layout = new QHBoxLayout(row);
     row_layout->setContentsMargins(0, 0, 0, 0);
     row_layout->setSpacing(6);
@@ -693,6 +719,8 @@ QPushButton* CustomizePanel::ColourButton(const QString& title,
                                           const std::function<std::string()>& get,
                                           const std::function<void(const std::string&)>& set) {
     auto* const button = new QPushButton;
+    button->setObjectName(QStringLiteral("CustomizeColour"));
+    button->setCursor(Qt::PointingHandCursor);
     button->setIconSize(QSize(SwatchSize, SwatchSize));
     connect(button, &QPushButton::clicked, this, [this, title, get, set] {
         const QColor chosen = QColorDialog::getColor(Current(get(), Qt::black), this, title);
@@ -821,8 +849,11 @@ void CustomizePanel::Refresh() {
             continue;
         }
         auto* const button = new QToolButton;
+        button->setObjectName(QStringLiteral("CustomizeRecent"));
+        button->setCursor(Qt::PointingHandCursor);
         button->setIcon(QIcon{thumb});
         button->setIconSize(QSize(64, 40));
+        button->setFixedSize(68, 44);
         button->setToolTip(path);
         button->setCheckable(true);
         button->setChecked(path == picture);

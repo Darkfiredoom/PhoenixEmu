@@ -25,6 +25,8 @@
 #include "core/file_sys/patch_manager.h"
 #include "core/loader/loader.h"
 #include "frontend_common/play_time_manager.h"
+#include "phoenix/game/paper_icons.h"
+#include "phoenix/game/paper_style.h"
 #include "phoenix/game_details_panel.h"
 #include "phoenix/util/phoenix_theme.h"
 #include "qt_common/game_list/game_list_p.h"
@@ -69,12 +71,40 @@ QString Bytes(u64 bytes) {
     return QLocale().formattedDataSize(static_cast<qint64>(bytes), 1, QLocale::DataSizeTraditionalFormat);
 }
 
+/// The game's icon in a rounded tile with a quiet border (or an empty tile when it has none).
+QPixmap RoundIcon(const QPixmap& source, int size) {
+    QPixmap canvas(size, size);
+    canvas.fill(Qt::transparent);
+    QPainter p(&canvas);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QRectF box{0.5, 0.5, size - 1.0, size - 1.0};
+    const qreal radius = PhoenixTheme::Radius(14.0);
+    QPainterPath clip;
+    clip.addRoundedRect(box, radius, radius);
+    if (!source.isNull()) {
+        p.setClipPath(clip);
+        const QPixmap scaled =
+            source.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        p.drawPixmap((size - scaled.width()) / 2, (size - scaled.height()) / 2, scaled);
+        p.setClipping(false);
+    } else {
+        p.setPen(Qt::NoPen);
+        p.setBrush(Paper::SurfaceRaised());
+        p.drawPath(clip);
+    }
+    p.setPen(QPen(Paper::Border(), 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(clip);
+    return canvas;
+}
+
 } // namespace
 
 GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTimeManager& play_time_,
                                    Actions actions_, QWidget* parent)
     : QFrame(parent), system{system_}, play_time{play_time_}, actions{std::move(actions_)} {
-    setObjectName(QStringLiteral("CustomizePanel")); // the same side panel look
+    setObjectName(QStringLiteral("GameDetailsPanel"));
     setFixedWidth(PanelWidth);
 
     auto* const outer = new QVBoxLayout(this);
@@ -87,10 +117,13 @@ GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTi
     banner->setScaledContents(false);
     outer->addWidget(banner);
     auto* const close = new QToolButton(banner);
-    close->setText(QStringLiteral("✕"));
+    close->setObjectName(QStringLiteral("PanelClose"));
+    close->setIcon(PaperViewIcon(11));
+    close->setIconSize(QSize(12, 12));
     close->setToolTip(tr("Hide the game details"));
-    close->setAutoRaise(true);
-    close->move(PanelWidth - 36, 8);
+    close->setCursor(Qt::PointingHandCursor);
+    close->setFixedSize(28, 28);
+    close->move(PanelWidth - 38, 10);
     connect(close, &QToolButton::clicked, this, &GameDetailsPanel::CloseRequested);
 
     auto* const scroll = new QScrollArea;
@@ -103,8 +136,8 @@ GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTi
     body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* const layout = new QVBoxLayout(body);
     layout->setSizeConstraint(QLayout::SetNoConstraint);
-    layout->setContentsMargins(16, 0, 16, 12);
-    layout->setSpacing(8);
+    layout->setContentsMargins(16, 4, 16, 14);
+    layout->setSpacing(10);
     scroll->setWidget(body);
     outer->addWidget(scroll, 1);
 
@@ -114,10 +147,12 @@ GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTi
     icon->setFixedSize(IconSize, IconSize);
     identity->addWidget(icon, 0, Qt::AlignTop);
     auto* const names = new QVBoxLayout;
+    names->setSpacing(2);
     title = new QLabel;
     title->setObjectName(QStringLiteral("CustomizePanelTitle"));
     title->setWordWrap(true);
     developer = new QLabel;
+    developer->setObjectName(QStringLiteral("GameDetailsDeveloper"));
     developer->setWordWrap(true);
     names->addWidget(title);
     names->addWidget(developer);
@@ -126,6 +161,7 @@ GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTi
     layout->addLayout(identity);
 
     auto* const chips = new QHBoxLayout;
+    chips->setSpacing(6);
     played = Chip(body);
     size = Chip(body);
     chips->addWidget(played);
@@ -134,21 +170,26 @@ GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTi
     layout->addLayout(chips);
 
     addons_box = new QWidget;
+    addons_box->setObjectName(QStringLiteral("GameDetailsGroup"));
     addons_list = new QVBoxLayout(addons_box);
     addons_list->setContentsMargins(0, 0, 0, 0);
-    addons_list->setSpacing(2);
+    addons_list->setSpacing(4);
     no_addons = new QLabel(tr("No updates or DLC"));
-    no_addons->setEnabled(false);
+    no_addons->setObjectName(QStringLiteral("GameDetailsMuted"));
     addons_list->addWidget(no_addons);
     layout->addWidget(Heading(tr("Updates & DLC")));
     layout->addWidget(addons_box);
 
     layout->addWidget(Heading(tr("Shaders")));
     pipeline_cache = new QLabel;
+    pipeline_cache->setObjectName(QStringLiteral("GameDetailsMeta"));
     precompiled = new QLabel;
+    precompiled->setObjectName(QStringLiteral("GameDetailsMeta"));
     layout->addWidget(pipeline_cache);
     layout->addWidget(precompiled);
     precompile = new QPushButton(tr("Pre-compile Shaders"));
+    precompile->setObjectName(QStringLiteral("GameDetailsButton"));
+    precompile->setCursor(Qt::PointingHandCursor);
     connect(precompile, &QPushButton::clicked, this, [this] {
         if (game.isValid() && actions.precompile_shaders) {
             actions.precompile_shaders(game.data(GameListItemPath::ProgramIdRole).toULongLong(),
@@ -159,16 +200,20 @@ GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTi
     layout->addWidget(precompile, 0, Qt::AlignLeft);
 
     details_toggle = new QToolButton;
+    details_toggle->setObjectName(QStringLiteral("GameDetailsToggle"));
     details_toggle->setText(tr("Technical Details"));
     details_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    details_toggle->setArrowType(Qt::RightArrow);
+    details_toggle->setIcon(PaperViewIcon(15));
+    details_toggle->setIconSize(QSize(14, 14));
     details_toggle->setCheckable(true);
-    details_toggle->setAutoRaise(true);
-    layout->addWidget(details_toggle);
+    details_toggle->setCursor(Qt::PointingHandCursor);
+    layout->addWidget(details_toggle, 0, Qt::AlignLeft);
     details = new QWidget;
+    details->setObjectName(QStringLiteral("GameDetailsGroup"));
     auto* const details_layout = new QVBoxLayout(details);
     details_layout->setContentsMargins(4, 0, 0, 0);
     details_text = new QLabel;
+    details_text->setObjectName(QStringLiteral("GameDetailsMeta"));
     details_text->setWordWrap(true);
     details_text->setTextInteractionFlags(Qt::TextSelectableByMouse);
     details_layout->addWidget(details_text);
@@ -176,15 +221,24 @@ GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTi
     layout->addWidget(details);
     connect(details_toggle, &QToolButton::toggled, this, [this](bool open) {
         details->setVisible(open);
-        details_toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+        details_toggle->setIcon(PaperViewIcon(open ? 9 : 15));
     });
     layout->addStretch(1);
 
+    auto* const divider = new QFrame;
+    divider->setObjectName(QStringLiteral("GameDetailsDivider"));
+    divider->setFixedHeight(1);
+    outer->addWidget(divider);
+
     // Play, Properties, Favorite and the game's menu.
     auto* const bar = new QHBoxLayout;
-    bar->setContentsMargins(16, 8, 16, 14);
-    play_button = new QPushButton(tr("▶  Play"));
+    bar->setContentsMargins(16, 10, 16, 14);
+    bar->setSpacing(8);
+    play_button = new QPushButton(tr("Play"));
     play_button->setObjectName(QStringLiteral("HomeHeroPlayButton"));
+    play_button->setIcon(PaperPlayIcon());
+    play_button->setIconSize(QSize(18, 18));
+    play_button->setCursor(Qt::PointingHandCursor);
     play_button->setMinimumHeight(38);
     connect(play_button, &QPushButton::clicked, this, [this] {
         if (game.isValid() && actions.play) {
@@ -193,28 +247,31 @@ GameDetailsPanel::GameDetailsPanel(Core::System& system_, const PlayTime::PlayTi
         }
     });
     bar->addWidget(play_button, 1);
-    const auto tool = [bar](const QString& text, const QString& tip) {
+    const auto tool = [bar](const QIcon& icon, const QString& tip) {
         auto* const button = new QToolButton;
-        button->setText(text);
+        button->setObjectName(QStringLiteral("GameDetailsTool"));
+        button->setIcon(icon);
+        button->setIconSize(QSize(18, 18));
         button->setToolTip(tip);
-        button->setMinimumSize(38, 38);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setFixedSize(38, 38);
         bar->addWidget(button);
         return button;
     };
-    QToolButton* const properties = tool(QStringLiteral("⚙"), tr("Properties"));
+    QToolButton* const properties = tool(PaperViewIcon(4), tr("Properties"));
     connect(properties, &QToolButton::clicked, this, [this] {
         if (game.isValid() && actions.properties) {
             actions.properties(game.data(GameListItemPath::FullPathRole).toString());
         }
     });
-    favorite = tool(QStringLiteral("☆"), tr("Favorite"));
+    favorite = tool(PaperStarIcon(false), tr("Favorite"));
     connect(favorite, &QToolButton::clicked, this, [this] {
         if (game.isValid() && actions.toggle_favorite) {
             actions.toggle_favorite(game.data(GameListItemPath::ProgramIdRole).toULongLong());
             UpdateFavorite();
         }
     });
-    QToolButton* const more = tool(QStringLiteral("⋯"), tr("More"));
+    QToolButton* const more = tool(PaperViewIcon(10), tr("More"));
     connect(more, &QToolButton::clicked, this, [this, more] {
         if (game.isValid() && actions.more) {
             actions.more(game, more->mapToGlobal(QPoint(0, more->height())));
@@ -272,9 +329,7 @@ void GameDetailsPanel::ShowPictures() {
     }
     PaintBanner();
     const QPixmap small = valid ? game.data(Qt::DecorationRole).value<QPixmap>() : QPixmap{};
-    icon->setPixmap(small.isNull() ? QPixmap{}
-                                   : small.scaled(IconSize, IconSize, Qt::KeepAspectRatio,
-                                                  Qt::SmoothTransformation));
+    icon->setPixmap(RoundIcon(small, IconSize));
 }
 
 void GameDetailsPanel::Refresh() {
@@ -293,7 +348,8 @@ void GameDetailsPanel::resizeEvent(QResizeEvent* event) {
 
 void GameDetailsPanel::PaintBanner() {
     QPixmap canvas(PanelWidth, BannerHeight);
-    canvas.fill(PhoenixTheme::Recolor(QColor(0x1C, 0x18, 0x11)));
+    const QColor panel = Paper::Surface();
+    canvas.fill(panel);
     QPainter p(&canvas);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     if (!banner_source.isNull()) {
@@ -302,10 +358,15 @@ void GameDetailsPanel::PaintBanner() {
         p.drawPixmap(0, 0, scaled, (scaled.width() - canvas.width()) / 2,
                      (scaled.height() - canvas.height()) / 2, canvas.width(), canvas.height());
     }
+    // A soft shade in the top right corner, so the close button reads on any banner.
+    QRadialGradient corner{QPointF(PanelWidth, 0), 130};
+    corner.setColorAt(0.0, QColor(0, 0, 0, 130));
+    corner.setColorAt(1.0, QColor(0, 0, 0, 0));
+    p.fillRect(QRectF(PanelWidth - 130, 0, 130, 130), corner);
     // Faded into the panel at the bottom, so the name below reads cleanly.
     QLinearGradient fade{0, BannerHeight * 0.4, 0, BannerHeight};
     fade.setColorAt(0, QColor(0, 0, 0, 0));
-    fade.setColorAt(1, PhoenixTheme::Recolor(QColor(0x1C, 0x18, 0x11)));
+    fade.setColorAt(1, panel);
     p.fillRect(canvas.rect(), fade);
     p.end();
     banner->setPixmap(canvas);
@@ -314,7 +375,7 @@ void GameDetailsPanel::PaintBanner() {
 void GameDetailsPanel::UpdateFavorite() {
     const bool on = game.isValid() && actions.is_favorite &&
                     actions.is_favorite(game.data(GameListItemPath::ProgramIdRole).toULongLong());
-    favorite->setText(on ? QStringLiteral("★") : QStringLiteral("☆"));
+    favorite->setIcon(PaperStarIcon(on));
     favorite->setToolTip(on ? tr("Remove from Favorites") : tr("Add to Favorites"));
 }
 

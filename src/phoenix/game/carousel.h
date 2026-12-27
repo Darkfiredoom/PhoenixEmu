@@ -131,6 +131,8 @@ private:
     bool m_ambientSoft = false;
 
     void PlaceAddButton();
+    /// Re-applies the Paper chrome's styles and icons when Customize changes the theme.
+    void RefreshPaperTheme();
     /// Keeps the user and Add games buttons' text readable on the backdrop behind them.
     void UpdateButtonContrast();
 
@@ -170,5 +172,6 @@ private:
     class QLabel* m_sizeIcon = nullptr;
     void UpdateMusicButton();
     QString m_buttonTextColor;
+    u32 m_themeGeneration{UINT32_MAX};
     void PlaceHeroControls();
 };

@@ -15,37 +15,13 @@
 #include "phoenix/game/game_card.h"
 #include "phoenix/game/paper_chrome.h"
 #include "phoenix/game/paper_icons.h"
-
-namespace {
-
-constexpr int kTopY = 12;
-constexpr int kBarHeight = 38;
-constexpr int kViewRowGap = 6;
-constexpr int kViewButtonWidth = 34;
-constexpr int kViewButtonHeight = 30;
-constexpr int kBottomGap = 14;
-
-QString RoundButtonStyle() {
-    return QStringLiteral(
-        "QPushButton { background: rgba(14,11,9,215); border: 1px solid #3A2E25;"
-        " border-radius: 19px; padding: 0px; min-width: 0px; min-height: 0px; }"
-        "QPushButton:hover { border: 1px solid #FF5A1F; }"
-        "QPushButton::menu-indicator { image: none; width: 0px; }");
-}
-
-QString ViewButtonStyle() {
-    return QStringLiteral(
-        "QPushButton { background: rgba(20,16,13,200); border: 1px solid #3A2E25;"
-        " border-radius: 10px; padding: 0px; min-width: 0px; min-height: 0px; }"
-        "QPushButton:hover { border: 1px solid #FF5A1F; }"
-        "QPushButton:checked { background: #3A2E25; border: 1px solid #FFC23D; }");
-}
-
-} // Anonymous namespace
+#include "phoenix/game/paper_style.h"
+#include "phoenix/util/phoenix_theme.h"
 
 PaperChrome::PaperChrome(QWidget* host, Mode mode, QObject* parent)
     : QObject{parent}, m_host{host}, m_mode{mode} {
     Build();
+    RefreshTheme();
 }
 
 void PaperChrome::Build() {
@@ -55,14 +31,15 @@ void PaperChrome::Build() {
     m_addButton->setToolTip(tr("Add a folder with games"));
     m_addButton->setIcon(PaperViewIcon(6));
     m_addButton->setIconSize(QSize(20, 20));
-    m_addButton->setFixedSize(38, 38);
-    m_addButton->setStyleSheet(RoundButtonStyle());
+    m_addButton->setFixedSize(Paper::RoundButton, Paper::RoundButton);
     connect(m_addButton, &QPushButton::clicked, this, &PaperChrome::AddDirectoryRequested);
 
     m_userButton = new QPushButton(m_host);
     m_userButton->setObjectName(QStringLiteral("HomeUserButton"));
     m_userButton->setCursor(Qt::PointingHandCursor);
     m_userButton->setToolTip(tr("Switch user"));
+    m_userButton->setIcon(PaperViewIcon(8));
+    m_userButton->setIconSize(QSize(18, 18));
     m_userButton->setVisible(false);
     connect(m_userButton, &QPushButton::clicked, this, [this] {
         emit UserMenuRequested(m_userButton->mapToGlobal(QPoint(0, m_userButton->height())));
@@ -81,10 +58,12 @@ void PaperChrome::Build() {
     connect(m_controllersButton, &QPushButton::clicked, this, &PaperChrome::ControllersRequested);
     UpdateControllersText();
 
-    m_playButton = new QPushButton(tr("▶  Play Game"), m_host);
+    m_playButton = new QPushButton(tr("Play Game"), m_host);
     m_playButton->setObjectName(QStringLiteral("HomeHeroPlayButton"));
     m_playButton->setCursor(Qt::PointingHandCursor);
     m_playButton->setToolTip(tr("Launch the selected game"));
+    m_playButton->setIcon(PaperPlayIcon());
+    m_playButton->setIconSize(QSize(18, 18));
     m_playButton->setVisible(false);
     connect(m_playButton, &QPushButton::clicked, this, [this] {
         if (m_selectedGame.isValid()) {
@@ -120,27 +99,19 @@ void PaperChrome::Build() {
     m_searchEdit->setPlaceholderText(tr("Search your games"));
     m_searchEdit->setClearButtonEnabled(true);
     m_searchEdit->addAction(PaperViewIcon(5), QLineEdit::LeadingPosition);
-    m_searchEdit->setFixedSize(300, 38);
-    m_searchEdit->setStyleSheet(QStringLiteral(
-        "QLineEdit { background: rgba(14,11,9,215); border: 1px solid #3A2E25;"
-        " border-radius: 19px; padding: 0px 58px 0px 6px; color: #F6EBDD; font-size: 14px; }"
-        "QLineEdit:focus { border: 1px solid #FF5A1F; }"));
+    m_searchEdit->setFixedSize(300, Paper::BarHeight);
     connect(m_searchEdit, &QLineEdit::textChanged, this, &PaperChrome::SearchTextChanged);
     m_searchKey = new QLabel(tr("Ctrl F"), m_searchEdit);
     m_searchKey->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_searchKey->setStyleSheet(QStringLiteral(
-        "QLabel { color: #A8998A; background: rgba(58,46,37,170); border-radius: 6px;"
-        " padding: 1px 6px; font-size: 11px; font-weight: 700; }"));
     m_searchKey->adjustSize();
 
     m_gearButton = new QPushButton(m_host);
     m_gearButton->setObjectName(QStringLiteral("HomeRoundButton"));
     m_gearButton->setIcon(PaperViewIcon(4));
     m_gearButton->setIconSize(QSize(20, 20));
-    m_gearButton->setFixedSize(38, 38);
+    m_gearButton->setFixedSize(Paper::RoundButton, Paper::RoundButton);
     m_gearButton->setCursor(Qt::PointingHandCursor);
     m_gearButton->setToolTip(tr("Settings and the home screen's look"));
-    m_gearButton->setStyleSheet(RoundButtonStyle());
     {
         auto* const gear_menu = new QMenu(m_gearButton);
         gear_menu->addAction(tr("Settings..."), this, &PaperChrome::SettingsRequested);
@@ -156,11 +127,10 @@ void PaperChrome::Build() {
             button->setObjectName(QStringLiteral("HomeViewButton"));
             button->setIcon(PaperViewIcon(kind));
             button->setIconSize(QSize(20, 20));
-            button->setFixedSize(kViewButtonWidth, kViewButtonHeight);
+            button->setFixedSize(Paper::ViewButtonW, Paper::ViewButtonH);
             button->setCheckable(true);
             button->setCursor(Qt::PointingHandCursor);
             button->setToolTip(tips[kind]);
-            button->setStyleSheet(ViewButtonStyle());
             connect(button, &QPushButton::clicked, this, [this, kind] {
                 switch (kind) {
                 case 0: {
@@ -229,9 +199,33 @@ void PaperChrome::Build() {
 
     m_systemLabel = new QLabel(m_host);
     m_systemLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_systemLabel->setStyleSheet(QStringLiteral(
-        "QLabel { color: #C9B9A8; font-size: 13px; background: transparent; }"));
     m_systemLabel->setVisible(false);
+}
+
+void PaperChrome::RefreshTheme() {
+    if (m_themeGeneration == PhoenixTheme::Generation()) {
+        return;
+    }
+    m_themeGeneration = PhoenixTheme::Generation();
+    m_addButton->setStyleSheet(Paper::RoundButtonStyle());
+    m_gearButton->setStyleSheet(Paper::RoundButtonStyle());
+    m_searchEdit->setStyleSheet(Paper::SearchPillStyle());
+    m_searchKey->setStyleSheet(Paper::SearchKeyStyle());
+    m_searchKey->adjustSize();
+    for (QPushButton* const button : m_viewButtons) {
+        button->setStyleSheet(Paper::ViewButtonStyle());
+    }
+    for (int kind = 0; kind < 4; ++kind) {
+        m_viewButtons[static_cast<size_t>(kind)]->setIcon(PaperViewIcon(kind));
+    }
+    m_addButton->setIcon(PaperViewIcon(6));
+    m_gearButton->setIcon(PaperViewIcon(4));
+    m_userButton->setIcon(PaperViewIcon(8));
+    m_playButton->setIcon(PaperPlayIcon());
+    m_systemLabel->setStyleSheet(
+        QStringLiteral("QLabel { color: %1; font-size: 13px; background: transparent; }")
+            .arg(Paper::TextMuted().name(QColor::HexRgb)));
+    UpdateMusicButton();
 }
 
 void PaperChrome::UpdateControllersText() {
@@ -253,7 +247,7 @@ void PaperChrome::SetUserName(const QString& name) {
     if (m_userButton == nullptr) {
         return;
     }
-    m_userButton->setText(QStringLiteral("☺  %1  ▾").arg(name));
+    m_userButton->setText(name);
     m_userButton->setVisible(!name.isEmpty());
     Relayout();
 }
@@ -363,12 +357,13 @@ void PaperChrome::Relayout() {
     if (w <= 0 || h <= 0) {
         return;
     }
+    RefreshTheme();
     UpdateStyleChecked();
 
-    const int left = std::clamp(w / 28, 28, 64);
+    const int left = Paper::MarginX(w);
     const int right = w - left;
     const int top_y = m_topY;
-    const int bar_mid = top_y + kBarHeight / 2;
+    const int bar_mid = top_y + Paper::BarHeight / 2;
 
     // Top left: the picked game's Play, Game settings and its menu.
     int left_x = left;
@@ -381,7 +376,7 @@ void PaperChrome::Relayout() {
         m_moreButton->setFixedHeight(m_settingsButton->height());
         m_moreButton->setMinimumWidth(m_settingsButton->height() + 12);
         m_playButton->move(left_x, bar_mid - m_playButton->height() / 2);
-        left_x += m_playButton->width() + 10;
+        left_x += m_playButton->width() + Paper::Gap;
         m_settingsButton->move(left_x, bar_mid - m_settingsButton->height() / 2);
         left_x += m_settingsButton->width() + 8;
         m_moreButton->move(left_x, bar_mid - m_moreButton->height() / 2);
@@ -392,27 +387,27 @@ void PaperChrome::Relayout() {
     int x = right;
     if (m_userButton->isVisible()) {
         m_userButton->adjustSize();
-        m_userButton->setMinimumHeight(kBarHeight);
+        m_userButton->setMinimumHeight(Paper::BarHeight);
         x -= m_userButton->width();
         m_userButton->move(x, top_y);
-        x -= 10;
+        x -= Paper::Gap;
     }
     m_gearButton->setVisible(true);
     x -= m_gearButton->width();
     m_gearButton->move(x, top_y);
-    x -= 10;
+    x -= Paper::Gap;
     m_addButton->setVisible(true);
     x -= m_addButton->width();
     m_addButton->move(x, top_y);
     x -= 12;
     m_customizeButton->setVisible(true);
     m_customizeButton->adjustSize();
-    m_customizeButton->setMinimumHeight(kBarHeight);
+    m_customizeButton->setMinimumHeight(Paper::BarHeight);
     x -= m_customizeButton->width();
     m_customizeButton->move(x, top_y);
     x -= 12;
 
-    const int desired = std::clamp(w / 4, 200, 340);
+    const int desired = Paper::SearchWidth(w);
     const int room = x - left_x - (m_hasSelection ? 16 : 0);
     const int search_w = std::clamp(room, 140, desired);
     m_searchEdit->setVisible(true);
@@ -424,36 +419,36 @@ void PaperChrome::Relayout() {
     m_searchKey->setVisible(search_w >= 220);
 
     // The view buttons, right-aligned under the top bar.
-    const int view_y = top_y + kBarHeight + kViewRowGap;
-    int vx = right - static_cast<int>(m_viewButtons.size()) * kViewButtonWidth -
-             (static_cast<int>(m_viewButtons.size()) - 1) * 4;
+    const int view_y = top_y + Paper::BarHeight + Paper::ViewRowGap;
+    int vx = right - static_cast<int>(m_viewButtons.size()) * Paper::ViewButtonW -
+             (static_cast<int>(m_viewButtons.size()) - 1) * Paper::ViewGap;
     for (QPushButton* const button : m_viewButtons) {
         button->setVisible(true);
         button->move(vx, view_y);
-        vx += kViewButtonWidth + 4;
+        vx += Paper::ViewButtonW + Paper::ViewGap;
     }
 
-    // Bottom left: the controller chip and the system line beside it.
-    const int bottom_y = h - kBottomGap;
+    // Bottom row, centred on one line: the controller chip and system line at the left, the
+    // music button and volume slider at the right.
+    const int bottom_mid = Paper::BottomCenterY(h);
     m_controllersButton->setVisible(true);
     m_controllersButton->adjustSize();
-    m_controllersButton->move(left, bottom_y - m_controllersButton->height());
+    m_controllersButton->move(left, bottom_mid - m_controllersButton->height() / 2);
     const bool has_system = !m_systemLine.isEmpty();
     m_systemLabel->setVisible(has_system);
     if (has_system) {
         m_systemLabel->setText(m_systemLine);
         m_systemLabel->adjustSize();
         const QRect chip = m_controllersButton->geometry();
-        m_systemLabel->move(chip.right() + 16, chip.center().y() - m_systemLabel->height() / 2);
+        m_systemLabel->move(chip.right() + 16, bottom_mid - m_systemLabel->height() / 2);
     }
 
-    // Bottom right: the music button and its volume slider.
-    const int music_y = bottom_y - m_musicButton->height();
     m_musicButton->setVisible(true);
     m_volumeSlider->setVisible(true);
-    m_musicButton->move(right - m_musicButton->width(), music_y);
+    m_musicButton->move(right - m_musicButton->width(),
+                        bottom_mid - m_musicButton->height() / 2);
     m_volumeSlider->move(m_musicButton->x() - 8 - m_volumeSlider->width(),
-                         music_y + (m_musicButton->height() - m_volumeSlider->height()) / 2);
+                         bottom_mid - m_volumeSlider->height() / 2);
     const int volume = static_cast<int>(UISettings::values.menu_sound_volume.GetValue());
     if (m_volumeSlider->value() != volume && !m_volumeSlider->isSliderDown()) {
         const QSignalBlocker blocker{m_volumeSlider};

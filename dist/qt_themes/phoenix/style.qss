@@ -3730,3 +3730,298 @@ ConfigureDialog, ConfigurePerGame, Switch2ControllersDialog {
 QWidget#SettingsContent {
     background: transparent;
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * Paper polish (build 14): one warm charcoal + ember/gold language across Home, Grid, List,
+ * the game details panel and Customize: glass pills with a lit top rim, quiet borders, a clear
+ * type hierarchy and consistent hover/selected/focus states.
+ * --------------------------------------------------------------------------------------------- */
+QPushButton#HomeAddGamesButton, QPushButton#HomeUserButton {
+    background-color: rgba(255, 200, 61, 26);
+    border: 1px solid rgba(255, 214, 120, 80);
+    border-top-color: rgba(255, 244, 214, 140);
+    border-radius: 19px;
+    padding: 6px 16px;
+    color: #FFE6A3;
+    font-weight: 700;
+    font-size: 12px;
+}
+
+QPushButton#HomeAddGamesButton:hover, QPushButton#HomeUserButton:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #FFD666, stop:1 #F5B52A);
+    border: 1px solid #FFE08A;
+    color: #2A1C00;
+}
+
+QPushButton#HomeAddGamesButton:pressed, QPushButton#HomeUserButton:pressed {
+    background-color: #E8A817;
+    border: 1px solid #FFC83D;
+    color: #2A1C00;
+}
+
+QPushButton#HomeAddGamesButton:disabled, QPushButton#HomeUserButton:disabled {
+    background-color: rgba(255, 200, 61, 12);
+    border: 1px solid rgba(255, 214, 120, 40);
+    color: #A8998A;
+}
+
+QPushButton#HomeHeroPlayButton {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #FF6A3D, stop:1 #E0452B);
+    border: 1px solid rgba(255, 244, 214, 130);
+    border-radius: 17px;
+    color: #FFF6E8;
+    font-weight: 800;
+    font-size: 12px;
+    padding: 6px 18px;
+    min-height: 20px;
+}
+
+QPushButton#HomeHeroPlayButton:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #FF8A5C, stop:1 #FF5A3A);
+    border: 1px solid #FFF4DA;
+}
+
+QPushButton#HomeHeroPlayButton:pressed {
+    background-color: #C93A20;
+    border: 1px solid rgba(255, 244, 214, 110);
+}
+
+QPushButton#HomeHeroPlayButton:disabled {
+    background-color: #3A2E25;
+    border: 1px solid #4A3E2C;
+    color: #A8998A;
+}
+
+QPushButton#HomeMusicButton {
+    background-color: rgba(255, 200, 61, 26);
+    border: 1px solid rgba(255, 214, 120, 80);
+    border-top-color: rgba(255, 244, 214, 140);
+    border-radius: 16px;
+    padding: 0;
+    min-width: 0;
+    min-height: 0;
+}
+
+QPushButton#HomeMusicButton:hover {
+    background-color: rgba(255, 200, 61, 70);
+    border: 1px solid rgba(255, 224, 150, 180);
+}
+
+/* Side panels: Customize and the game details panel. */
+QFrame#CustomizePanel, QFrame#GameDetailsPanel {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #1E1710, stop:1 #15100B);
+    border-left: 1px solid rgba(255, 200, 61, 28);
+}
+
+QFrame#CustomizePanel QScrollArea, QWidget#CustomizePanelBody {
+    background: transparent;
+}
+
+QLabel#CustomizePanelTitle {
+    color: #FFF4DA;
+    font-size: 20px;
+    font-weight: 800;
+}
+
+QWidget#CustomizeSection {
+    background-color: rgba(255, 220, 150, 8);
+    border: 1px solid rgba(255, 220, 150, 18);
+    border-radius: 14px;
+}
+
+QLabel#CustomizeSectionTitle {
+    color: #FFD966;
+    font-size: 13px;
+    font-weight: 800;
+}
+
+QLabel#CustomizeLabel {
+    color: #C9B9A8;
+    font-size: 12px;
+}
+
+QLabel#CustomizeValue {
+    color: #FFD966;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QToolButton#PanelClose {
+    background-color: rgba(14, 11, 9, 190);
+    border: 1px solid rgba(255, 220, 150, 40);
+    border-radius: 14px;
+    padding: 0px;
+    margin: 0px;
+}
+
+QToolButton#PanelClose:hover {
+    background-color: #E0452B;
+    border: 1px solid #FF8A3D;
+}
+
+QToolButton#CustomizeSwatch {
+    padding: 0px;
+    margin: 0px;
+    min-width: 0px;
+    border: none;
+    background: transparent;
+}
+
+QPushButton#CustomizeSegment {
+    min-width: 0px;
+    min-height: 28px;
+    max-height: 30px;
+    font-size: 12px;
+    background-color: rgba(255, 200, 61, 18);
+    border: 1px solid rgba(255, 200, 61, 50);
+    border-radius: 9px;
+    padding: 2px 4px;
+    color: #E8D9B5;
+}
+
+QPushButton#CustomizeSegment:hover {
+    background-color: rgba(255, 200, 61, 45);
+    border: 1px solid rgba(255, 200, 61, 110);
+}
+
+QPushButton#CustomizeSegment:checked {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #FFD666, stop:1 #F5B52A);
+    border: 1px solid #FFE08A;
+    color: #2A1C00;
+    font-weight: 700;
+}
+
+QPushButton#CustomizeColour {
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QToolButton#CustomizeRecent {
+    background-color: transparent;
+    border: 2px solid transparent;
+    border-radius: 9px;
+    padding: 0px;
+    margin: 0px;
+}
+
+QToolButton#CustomizeRecent:hover {
+    border: 2px solid #FF5A1F;
+}
+
+QToolButton#CustomizeRecent:checked {
+    border: 2px solid #FFC83D;
+}
+
+QLabel#CustomizePicturePreview {
+    background-color: #14110C;
+    border: 1px solid #3A3022;
+    border-radius: 10px;
+    color: #A8998A;
+    font-size: 12px;
+}
+
+/* The game details panel. */
+QLabel#GameDetailsDeveloper {
+    color: #C9B9A8;
+    font-size: 12px;
+}
+
+QLabel#GameDetailsChip {
+    background-color: rgba(255, 200, 61, 24);
+    border: 1px solid rgba(255, 200, 61, 60);
+    border-radius: 9px;
+    padding: 3px 10px;
+    color: #F0E2C0;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#GameDetailsMeta {
+    color: #C9B9A8;
+    font-size: 12px;
+}
+
+QLabel#GameDetailsMuted {
+    color: #A8998A;
+    font-size: 12px;
+    font-style: italic;
+}
+
+QPushButton#GameDetailsButton {
+    background-color: rgba(255, 200, 61, 26);
+    border: 1px solid rgba(255, 214, 120, 80);
+    border-top-color: rgba(255, 244, 214, 140);
+    border-radius: 15px;
+    padding: 6px 14px;
+    color: #FFE6A3;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QPushButton#GameDetailsButton:hover {
+    background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #FFD666, stop:1 #F5B52A);
+    border: 1px solid #FFE08A;
+    color: #2A1C00;
+}
+
+QToolButton#GameDetailsTool {
+    background-color: rgba(255, 200, 61, 20);
+    border: 1px solid rgba(255, 214, 120, 60);
+    border-radius: 19px;
+    padding: 0px;
+    margin: 0px;
+}
+
+QToolButton#GameDetailsTool:hover {
+    background-color: rgba(255, 200, 61, 60);
+    border: 1px solid #FFC83D;
+}
+
+QToolButton#GameDetailsToggle {
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    padding: 4px 6px;
+    margin: 0px;
+    color: #FFD966;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QToolButton#GameDetailsToggle:hover {
+    background-color: rgba(255, 200, 61, 22);
+    border: none;
+    color: #FFF4DA;
+}
+
+QFrame#GameDetailsDivider {
+    background-color: rgba(255, 220, 150, 22);
+    border: none;
+    max-height: 1px;
+}
+
+/* The search bar under the games (Home stack/row and other views). */
+QLineEdit#GameSearchField {
+    background-color: rgba(255, 230, 180, 14);
+    border: 1px solid rgba(255, 230, 180, 34);
+    border-radius: 17px;
+    padding: 6px 12px 6px 4px;
+    min-height: 22px;
+    font-size: 10.5pt;
+}
+
+QLineEdit#GameSearchField:hover {
+    border: 1px solid rgba(255, 200, 61, 110);
+}
+
+QLineEdit#GameSearchField:focus {
+    background-color: rgba(255, 200, 61, 22);
+    border: 1px solid #FFC83D;
+}
+
+/* Plain container widgets inside the side panels stay clear so the panel and section cards show. */
+QWidget#CustomizeGroup, QWidget#CustomizeRow, QWidget#GameDetailsGroup {
+    background: transparent;
+}

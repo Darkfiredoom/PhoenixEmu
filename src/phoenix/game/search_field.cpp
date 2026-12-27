@@ -3,13 +3,12 @@
 
 #include "game/game_list.h"
 #include "game/search_field.h"
+#include "phoenix/game/paper_icons.h"
+#include "phoenix/game/paper_style.h"
 #include "phoenix/util/phoenix_theme.h"
 
 #include <QIcon>
 #include <QKeyEvent>
-#include <QPainter>
-#include <QPainterPath>
-#include <QPixmap>
 #include <QToolButton>
 
 // TODO: Remove GameList dependence?
@@ -106,38 +105,32 @@ GameListSearchField::GameListSearchField(GameList* parent) : QWidget{parent} {
     edit_filter->installEventFilter(key_release_eater);
     edit_filter->setClearButtonEnabled(true);
     edit_filter->setObjectName(QStringLiteral("GameSearchField"));
-    {
-        // A magnifier at the front of the field, drawn so it follows no icon theme.
-        QPixmap glass(32, 32);
-        glass.fill(Qt::transparent);
-        QPainter p(&glass);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QPen(QColor(255, 214, 120, 210), 3.2, Qt::SolidLine, Qt::RoundCap));
-        p.drawEllipse(QRectF(5, 5, 16, 16));
-        p.drawLine(QPointF(19, 19), QPointF(27, 27));
-        p.end();
-        edit_filter->addAction(QIcon(glass), QLineEdit::LeadingPosition);
-    }
+    // The Paper magnifier at the front of the field (the same icon the search pill uses).
+    edit_filter->addAction(PaperViewIcon(5), QLineEdit::LeadingPosition);
     connect(edit_filter, &QLineEdit::textChanged, parent, &GameList::OnTextChanged);
     connect(edit_filter, &QLineEdit::textChanged, this, &GameListSearchField::FilterTextChanged);
     label_filter_result = new QLabel;
     button_filter_close = new QToolButton(this);
-    button_filter_close->setText(QString(QChar(0x2715)));
+    button_filter_close->setIcon(PaperViewIcon(11));
+    button_filter_close->setIconSize(QSize(12, 12));
     button_filter_close->setObjectName(QStringLiteral("GameSearchClose"));
-    button_filter_close->setCursor(Qt::ArrowCursor);
+    button_filter_close->setCursor(Qt::PointingHandCursor);
     button_filter_close->setFixedSize(26, 26);
     setAttribute(Qt::WA_StyledBackground, true);
     setObjectName(QStringLiteral("GameSearchBar"));
     setStyleSheet(PhoenixTheme::Transform(QStringLiteral(
-        "QWidget#GameSearchBar { background: #1C140F; border-top: 1px solid #3A2E25; "
-        "border-bottom: 1px solid #3A2E25; }"
-        "QLineEdit#GameSearchField { background: #120D0A; color: #F6EBDD; "
-        "border: 1px solid #3A2E25; border-radius: 14px; padding: 6px 12px; }"
-        "QLineEdit#GameSearchField:focus { border: 1px solid #FF5A1F; }"
+        "QWidget#GameSearchBar { background: #17110D; border-top: 1px solid #2E241C; "
+        "border-bottom: 1px solid #2E241C; }"
+        "QLineEdit#GameSearchField { background: rgba(255, 230, 180, 14); color: #F6EBDD; "
+        "border: 1px solid rgba(255, 230, 180, 34); border-radius: 17px; "
+        "padding: 6px 12px 6px 4px; min-height: 22px; font-size: 10.5pt; }"
+        "QLineEdit#GameSearchField:hover { border: 1px solid rgba(255, 200, 61, 110); }"
+        "QLineEdit#GameSearchField:focus { background: rgba(255, 200, 61, 22); "
+        "border: 1px solid #FFC83D; }"
         "QLabel { color: #C9B9A8; font-weight: 600; padding: 0 6px; }"
         "QToolButton#GameSearchClose { border: none; border-radius: 13px; padding: 0px; "
-        "color: #F6EBDD; background: rgba(255, 244, 218, 28); }"
-        "QToolButton#GameSearchClose:hover { color: #FFFFFF; background: #E0452B; }")));
+        "margin: 0px; background: rgba(255, 244, 218, 28); }"
+        "QToolButton#GameSearchClose:hover { background: #E0452B; }")));
     connect(button_filter_close, &QToolButton::clicked, parent, &GameList::OnFilterCloseClicked);
     layout_filter->setSpacing(10);
     layout_filter->addWidget(label_filter);

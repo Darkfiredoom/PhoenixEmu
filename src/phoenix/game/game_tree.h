@@ -5,6 +5,8 @@
 
 #include <QTreeView>
 
+#include "common/common_types.h"
+
 class GameListModel;
 class PaperChrome;
 

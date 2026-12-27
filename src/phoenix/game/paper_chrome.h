@@ -9,6 +9,8 @@
 #include <QString>
 #include <vector>
 
+#include "common/common_types.h"
+
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -64,11 +66,13 @@ signals:
 
 private:
     void Build();
+    void RefreshTheme();
     void UpdateControllersText();
 
     QWidget* m_host = nullptr;
     Mode m_mode = Mode::Grid;
-    int m_topY = 12;
+    int m_topY = 18;
+    u32 m_themeGeneration{UINT32_MAX};
     QPushButton* m_addButton = nullptr;
     QPushButton* m_userButton = nullptr;
     QPushButton* m_customizeButton = nullptr;

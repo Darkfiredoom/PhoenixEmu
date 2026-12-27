@@ -7,6 +7,7 @@
 #include <QPainterPath>
 #include <QPixmapCache>
 #include "game_card.h"
+#include "phoenix/game/paper_style.h"
 #include "phoenix/util/phoenix_theme.h"
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/game_list_p.h"
@@ -281,24 +282,21 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     const QColor paperBottom = PhoenixTheme::Recolor(
         selected ? QColor(0x22, 0x18, 0x11)
                  : (hovered ? QColor(0x1D, 0x15, 0x10) : QColor(0x17, 0x11, 0x0C)));
-    const QColor borderColor = PhoenixTheme::Recolor(QColor(0x3A, 0x2E, 0x25));
-    const QColor emberAccent = PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F));
-    QColor textColor = in_case ? QColor(0xF2, 0xEE, 0xE6) : QColor(0xF6, 0xEB, 0xDD);
+    const QColor borderColor = Paper::Border();
+    const QColor emberAccent = Paper::Ember();
+    QColor textColor = in_case ? QColor(0xF2, 0xEE, 0xE6) : Paper::Text();
 
     QPen borderPen{borderColor, 1.0};
     if (selected) {
-        borderPen = QPen(PhoenixTheme::Recolor(EmberBase), 2.5);
-        textColor = PhoenixTheme::Readable(PhoenixTheme::Recolor(CreamBase), paperTop);
+        borderPen = QPen(Paper::Accent(), 2.0);
+        textColor = PhoenixTheme::Readable(Paper::Cream(), paperTop);
     } else if (hovered) {
-        borderPen = QPen(QColor(emberAccent.red(), emberAccent.green(), emberAccent.blue(), 190),
-                         1.5);
+        borderPen = QPen(Paper::WithAlpha(emberAccent, 150), 1.5);
     }
 
     if (!in_case) {
         if (selected) {
-            QColor halo = PhoenixTheme::Recolor(EmberBase);
-            halo.setAlpha(38);
-            painter->setPen(QPen(halo, 4.0));
+            painter->setPen(QPen(Paper::WithAlpha(Paper::Accent(), 30), 3.0));
             painter->setBrush(Qt::NoBrush);
             painter->drawRoundedRect(QRectF(cardRect).adjusted(-1, -1, 1, 1),
                                      cardCornerRadius + 1, cardCornerRadius + 1);
@@ -315,7 +313,7 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
         ((option.state & QStyle::State_Selected) || (option.state & QStyle::State_MouseOver))) {
         QLinearGradient cardSheen{cardRect.topLeft(),
                                   QPointF(cardRect.left(), cardRect.top() + cardRect.height() * 0.45)};
-        cardSheen.setColorAt(0.0, QColor(255, 255, 255, (option.state & QStyle::State_Selected) ? 45 : 25));
+        cardSheen.setColorAt(0.0, QColor(255, 255, 255, selected ? 36 : 16));
         cardSheen.setColorAt(1.0, QColor(255, 255, 255, 0));
         painter->save();
         QPainterPath cardClip;
@@ -331,6 +329,7 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     QRect iconRect;
     const Style style = CurrentStyle();
     const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+    const bool is_switch2 = index.data(GameListItemPath::Switch2Role).toBool();
     if (!icon_pixmap.isNull() && IsFramed(style)) {
         // The portrait cartridge or case replaces the square icon; the art sits in its label.
         const int cart_w = qRound(icon_size * FrameAspect(style));
@@ -354,13 +353,16 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
         painter->setClipPath(label_clip);
         DrawCoverCropped(*painter, art, label);
         painter->restore();
+        if (is_switch2 && label.width() >= 48) {
+            Paper::PaintSwitch2Pill(*painter, QPointF(label.right() - 6, label.top() + 6));
+        }
         if (option.state & (QStyle::State_Selected | QStyle::State_MouseOver)) {
             // Picked out of its slot: an outline in the accent colour.
             painter->setBrush(Qt::NoBrush);
-            QColor ring = PhoenixTheme::Recolor(EmberBase);
-            ring.setAlpha(selected ? 255 : 140);
-            painter->setPen(QPen(ring, selected ? 3 : 2));
-            painter->drawRoundedRect(QRectF(iconRect).adjusted(-3, -3, 3, 3), 12, 12);
+            const QColor ring = selected ? Paper::Accent() : Paper::WithAlpha(Paper::Ember(), 140);
+            painter->setPen(QPen(ring, selected ? 2.5 : 2.0));
+            painter->drawRoundedRect(QRectF(iconRect).adjusted(-3, -3, 3, 3),
+                                     PhoenixTheme::Radius(12), PhoenixTheme::Radius(12));
         }
     } else if (!icon_pixmap.isNull()) {
         QSize scaled = icon_pixmap.size();
@@ -373,7 +375,7 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
 
         const qreal iconRadius = PhoenixTheme::Radius(12);
         painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(0, 0, 0, 95));
+        painter->setBrush(QColor(0, 0, 0, 80));
         painter->drawRoundedRect(iconRect.adjusted(2, 4, 2, 4), iconRadius, iconRadius);
 
         painter->save();
@@ -382,21 +384,11 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
         painter->setClipPath(clip_path);
         painter->drawPixmap(iconRect, icon_pixmap);
         painter->restore();
-        const bool is_switch2 = index.data(GameListItemPath::Switch2Role).toBool();
         if (style == Style::Badge) {
             const QPixmap border = PlatformBorderPixmap(is_switch2, iconRect.width(), dpr);
             painter->drawPixmap(iconRect, border);
         } else if (is_switch2 && iconRect.width() >= 48) {
-            const QRectF pill{iconRect.right() - 34.0, iconRect.top() + 5.0, 29.0, 16.0};
-            painter->setPen(Qt::NoPen);
-            painter->setBrush(QColor(0xE6, 0x00, 0x12, 235));
-            painter->drawRoundedRect(pill, 4.0, 4.0);
-            QFont badgeFont = option.font;
-            badgeFont.setPixelSize(9);
-            badgeFont.setWeight(QFont::Black);
-            painter->setFont(badgeFont);
-            painter->setPen(Qt::white);
-            painter->drawText(pill, Qt::AlignCenter, QStringLiteral("NS2"));
+            Paper::PaintSwitch2Pill(*painter, QPointF(iconRect.right() - 6, iconRect.top() + 6));
         }
     } else {
         iconRect = {cardRect.left() + cardMargin, cardRect.top() + cardMargin,
@@ -404,19 +396,33 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     }
 
     if (UISettings::values.show_game_name.GetValue()) {
-        QRect textRect = cardRect;
-        textRect.setTop(iconRect.bottom() + cardMargin);
-        textRect.adjust(cardMargin, 0, -cardMargin, -cardMargin);
-
-        QString title = index.data(Qt::DisplayRole).toString().split(QLatin1Char('\n')).first();
-
+        const QString title =
+            index.data(Qt::DisplayRole).toString().split(QLatin1Char('\n')).first();
         painter->setPen(textColor);
         QFont font = option.font;
         font.setBold(true);
-        font.setPixelSize(std::max(11.0, std::sqrt(static_cast<double>(icon_size))));
+        font.setPixelSize(Paper::CardTitlePx(static_cast<int>(icon_size)));
         painter->setFont(font);
-
-        painter->drawText(textRect, Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, title);
+        const QFontMetrics metrics{font};
+        if (style == Style::Cartridge) {
+            // The name sits on the rack's plate under the cartridge.
+            const qreal side = std::max(5.0, iconRect.width() * 0.07) + 10.0;
+            const QRectF plate{iconRect.left() - side + 10.0, iconRect.bottom() + 10.0,
+                               iconRect.width() + 2.0 * side - 20.0, 26.0};
+            painter->drawText(plate, Qt::AlignCenter,
+                              metrics.elidedText(title, Qt::ElideRight, qRound(plate.width() - 10)));
+        } else if (style == Style::Case) {
+            QRect textRect = cardRect;
+            textRect.setTop(iconRect.bottom() + cardMargin);
+            textRect.adjust(cardMargin, 0, -cardMargin, -cardMargin);
+            painter->drawText(textRect, Qt::AlignHCenter | Qt::AlignTop,
+                              metrics.elidedText(title, Qt::ElideRight, textRect.width()));
+        } else {
+            QRect textRect = cardRect;
+            textRect.setTop(iconRect.bottom() + cardMargin);
+            textRect.adjust(cardMargin, 0, -cardMargin, -cardMargin);
+            painter->drawText(textRect, Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, title);
+        }
     }
 
     painter->restore();
@@ -450,25 +456,25 @@ void GameCard::PaintHomeTile(QPainter* painter, const QStyleOptionViewItem& opti
         tile_rect = QRect(tile_rect.center().x() - width / 2, tile_rect.top(), width,
                           tile_rect.height());
     }
-    const qreal radius = tile_rect.width() * (cartridge ? 0.08 : 0.11);
+    const qreal radius = PhoenixTheme::Radius(tile_rect.width() * (cartridge ? 0.08 : 0.11));
     const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
 
     // A soft shadow under the tile.
     painter->setPen(Qt::NoPen);
     for (int i = 3; i >= 1; --i) {
-        painter->setBrush(QColor(0, 0, 0, 30));
+        painter->setBrush(QColor(0, 0, 0, 26));
         painter->drawRoundedRect(QRectF(tile_rect).translated(0, 3 + 3 * i).adjusted(-i, -i, i, i),
                                  radius + i, radius + i);
     }
 
     // The selected tile glows ember.
     if (selected) {
-        for (int i = 8; i >= 1; --i) {
-            QColor glow = PhoenixTheme::Recolor(EmberBase);
-            glow.setAlpha(static_cast<int>((6 + (8 - i) * 4) * m_lift));
+        for (int i = 4; i >= 1; --i) {
+            QColor glow = Paper::Accent();
+            glow.setAlpha(static_cast<int>((10 + (4 - i) * 6) * m_lift));
             painter->setPen(QPen(glow, 2));
             painter->setBrush(Qt::NoBrush);
-            const qreal spread = 3.0 + i * 2.2;
+            const qreal spread = 3.0 + i * 2.6;
             painter->drawRoundedRect(QRectF(tile_rect).adjusted(-spread, -spread, spread, spread),
                                      radius + spread, radius + spread);
         }
@@ -495,7 +501,7 @@ void GameCard::PaintHomeTile(QPainter* painter, const QStyleOptionViewItem& opti
             painter->drawPixmap(tile_rect, frame);
         }
         art_rect = art_area.toRect();
-        art_radius = art_rect.width() * 0.04;
+        art_radius = PhoenixTheme::Radius(art_rect.width() * 0.04);
     }
 
     // The picture fills the tile (cropped to a square), or an ember tile with the initials.
@@ -536,10 +542,10 @@ void GameCard::PaintHomeTile(QPainter* painter, const QStyleOptionViewItem& opti
         painter->setPen(PhoenixTheme::Recolor(QColor(0x3A, 0x26, 0x00)));
         painter->drawText(art_rect, Qt::AlignCenter, title.left(2).toUpper());
     }
-    // Glassmorphic specular sheen across the upper area
+    // A soft specular sheen across the upper area.
     QLinearGradient sheen{art_rect.topLeft(),
                           QPointF(art_rect.left(), art_rect.top() + art_rect.height() * 0.42)};
-    sheen.setColorAt(0.0, QColor(255, 255, 255, selected ? 65 : (hovered ? 35 : 18)));
+    sheen.setColorAt(0.0, QColor(255, 255, 255, selected ? 50 : (hovered ? 28 : 14)));
     sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
     painter->fillRect(art_rect, sheen);
     painter->setClipping(false);
@@ -549,28 +555,30 @@ void GameCard::PaintHomeTile(QPainter* painter, const QStyleOptionViewItem& opti
         painter->drawPixmap(tile_rect,
                             PlatformBorderPixmap(index.data(GameListItemPath::Switch2Role).toBool(),
                                                  tile_rect.width(), dpr));
+    } else if (index.data(GameListItemPath::Switch2Role).toBool() && art_rect.width() >= 48) {
+        Paper::PaintSwitch2Pill(*painter, QPointF(art_rect.right() - 6, art_rect.top() + 6));
     }
     if (!selected) {
         // The others step back a little.
         QPainterPath dim;
         dim.addRoundedRect(QRectF(cartridge ? tile_rect : art_rect), radius, radius);
-        painter->fillPath(dim, QColor(10, 8, 4, hovered ? 25 : 80));
+        painter->fillPath(dim, QColor(10, 8, 4, hovered ? 20 : 70));
     }
 
     // Outline: thick ember when selected, a soft cream line on hover. A badge or cartridge frame
     // is its own outline.
     painter->setBrush(Qt::NoBrush);
     if (style == Style::Plain && selected) {
-        painter->setPen(QPen(PhoenixTheme::Recolor(EmberBase), std::max(3, tile / 70)));
+        painter->setPen(QPen(Paper::Accent(), std::max(3, tile / 70)));
         painter->drawRoundedRect(QRectF(tile_rect), radius, radius);
         // Inner luminous glass rim
-        painter->setPen(QPen(QColor(255, 255, 255, 110), 1));
+        painter->setPen(QPen(QColor(255, 255, 255, 100), 1));
         painter->drawRoundedRect(QRectF(tile_rect).adjusted(1.5, 1.5, -1.5, -1.5), radius - 1.0, radius - 1.0);
     } else if (style == Style::Plain && hovered) {
-        painter->setPen(QPen(PhoenixTheme::Recolor(QColor(0xFF, 0xF4, 0xDA, 170)), 2));
+        painter->setPen(QPen(Paper::WithAlpha(Paper::Cream(), 150), 2));
         painter->drawRoundedRect(QRectF(tile_rect), radius, radius);
     } else if (style == Style::Plain) {
-        painter->setPen(QPen(PhoenixTheme::Recolor(QColor(0xFF, 0xFF, 0xFF, 28)), 1));
+        painter->setPen(QPen(QColor(255, 255, 255, 24), 1));
         painter->drawRoundedRect(QRectF(tile_rect), radius, radius);
     }
 
@@ -586,7 +594,7 @@ void GameCard::PaintHomeTile(QPainter* painter, const QStyleOptionViewItem& opti
         const int text_width = metrics.horizontalAdvance(shown);
         const QRect pill{tile_rect.center().x() - text_width / 2 - 16, tile_rect.bottom() + 18,
                          text_width + 32, metrics.height() + 12};
-        painter->setPen(QPen(PhoenixTheme::Recolor(EmberBase).darker(150), 1));
+        painter->setPen(QPen(Paper::WithAlpha(Paper::Accent(), 140), 1));
         painter->setBrush(PhoenixTheme::Recolor(QColor(0x20, 0x16, 0x10, 235)));
         painter->drawRoundedRect(QRectF(pill), pill.height() / 2.0, pill.height() / 2.0);
 
@@ -596,12 +604,12 @@ void GameCard::PaintHomeTile(QPainter* painter, const QStyleOptionViewItem& opti
         pill_clip.addRoundedRect(QRectF(pill), pill.height() / 2.0, pill.height() / 2.0);
         painter->setClipPath(pill_clip);
         QLinearGradient pill_sheen{pill.topLeft(), QPointF(pill.left(), pill.center().y())};
-        pill_sheen.setColorAt(0, QColor(255, 255, 255, 35));
+        pill_sheen.setColorAt(0, QColor(255, 255, 255, 28));
         pill_sheen.setColorAt(1, QColor(255, 255, 255, 0));
         painter->fillRect(pill, pill_sheen);
         painter->restore();
 
-        painter->setPen(PhoenixTheme::Recolor(CreamBase));
+        painter->setPen(Paper::Cream());
         painter->drawText(pill, Qt::AlignCenter, shown);
     }
     painter->restore();

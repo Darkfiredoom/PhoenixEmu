@@ -37,6 +37,7 @@
 #include "phoenix/game/game_card.h"
 #include "phoenix/game/carousel.h"
 #include "phoenix/game/paper_icons.h"
+#include "phoenix/game/paper_style.h"
 
 namespace {
 
@@ -197,6 +198,8 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     m_userButton->setObjectName(QStringLiteral("HomeUserButton"));
     m_userButton->setCursor(Qt::PointingHandCursor);
     m_userButton->setToolTip(tr("Switch user"));
+    m_userButton->setIcon(PaperViewIcon(8));
+    m_userButton->setIconSize(QSize(18, 18));
     m_userButton->setVisible(false);
     connect(m_userButton, &QPushButton::clicked, this, [this] {
         emit UserMenuRequested(m_userButton->mapToGlobal(QPoint(0, m_userButton->height())));
@@ -214,10 +217,12 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
             &GameCarousel::ControllersRequested);
     SetControllerCount(0);
     // Console hero play button: launches the picked game directly
-    m_playButton = new QPushButton(tr("▶  Play Game"), viewport());
+    m_playButton = new QPushButton(tr("Play Game"), viewport());
     m_playButton->setObjectName(QStringLiteral("HomeHeroPlayButton"));
     m_playButton->setCursor(Qt::PointingHandCursor);
     m_playButton->setToolTip(tr("Launch the selected game"));
+    m_playButton->setIcon(PaperPlayIcon());
+    m_playButton->setIconSize(QSize(18, 18));
     m_playButton->setVisible(false);
     connect(m_playButton, &QPushButton::clicked, this, [this] {
         if (currentIndex().isValid()) {
@@ -252,32 +257,23 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     m_searchEdit->setPlaceholderText(tr("Search your games"));
     m_searchEdit->setClearButtonEnabled(true);
     m_searchEdit->addAction(PaperViewIcon(5), QLineEdit::LeadingPosition);
-    m_searchEdit->setFixedSize(300, 38);
+    m_searchEdit->setFixedSize(300, Paper::BarHeight);
     m_searchEdit->setVisible(false);
-    m_searchEdit->setStyleSheet(QStringLiteral(
-        "QLineEdit { background: rgba(14,11,9,215); border: 1px solid #3A2E25; border-radius: 19px;"
-        " padding: 0px 58px 0px 6px; color: #F6EBDD; font-size: 14px; }"
-        "QLineEdit:focus { border: 1px solid #FF5A1F; }"));
+    m_searchEdit->setStyleSheet(Paper::SearchPillStyle());
     connect(m_searchEdit, &QLineEdit::textChanged, this, &GameCarousel::SearchTextChanged);
     m_searchKey = new QLabel(tr("Ctrl F"), m_searchEdit);
     m_searchKey->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_searchKey->setStyleSheet(QStringLiteral(
-        "QLabel { color: #A8998A; background: rgba(58,46,37,170); border-radius: 6px;"
-        " padding: 1px 6px; font-size: 11px; font-weight: 700; }"));
+    m_searchKey->setStyleSheet(Paper::SearchKeyStyle());
     m_searchKey->adjustSize();
     m_gearButton = new QPushButton(viewport());
     m_gearButton->setObjectName(QStringLiteral("HomeRoundButton"));
     m_gearButton->setIcon(PaperViewIcon(4));
     m_gearButton->setIconSize(QSize(20, 20));
-    m_gearButton->setFixedSize(38, 38);
+    m_gearButton->setFixedSize(Paper::RoundButton, Paper::RoundButton);
     m_gearButton->setCursor(Qt::PointingHandCursor);
     m_gearButton->setToolTip(tr("Settings and the home screen's look"));
     m_gearButton->setVisible(false);
-    m_gearButton->setStyleSheet(QStringLiteral(
-        "QPushButton { background: rgba(14,11,9,215); border: 1px solid #3A2E25; border-radius: 19px;"
-        " padding: 0px; min-width: 0px; min-height: 0px; }"
-        "QPushButton:hover { border: 1px solid #FF5A1F; }"
-        "QPushButton::menu-indicator { image: none; width: 0px; }"));
+    m_gearButton->setStyleSheet(Paper::RoundButtonStyle());
     {
         auto* const gear_menu = new QMenu(m_gearButton);
         gear_menu->addAction(tr("Settings..."), this, &GameCarousel::SettingsRequested);
@@ -293,16 +289,12 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
             button->setObjectName(QStringLiteral("HomeViewButton"));
             button->setIcon(PaperViewIcon(kind));
             button->setIconSize(QSize(20, 20));
-            button->setFixedSize(34, 30);
+            button->setFixedSize(Paper::ViewButtonW, Paper::ViewButtonH);
             button->setCheckable(true);
             button->setCursor(Qt::PointingHandCursor);
             button->setToolTip(tips[kind]);
             button->setVisible(false);
-            button->setStyleSheet(QStringLiteral(
-                "QPushButton { background: rgba(20,16,13,200); border: 1px solid #3A2E25;"
-                " border-radius: 10px; padding: 0px; min-width: 0px; min-height: 0px; }"
-                "QPushButton:hover { border: 1px solid #FF5A1F; }"
-                "QPushButton:checked { background: #3A2E25; border: 1px solid #FFC23D; }"));
+            button->setStyleSheet(Paper::ViewButtonStyle());
             connect(button, &QPushButton::clicked, this, [this, kind] {
                 switch (kind) {
                 case 0: {
@@ -457,7 +449,7 @@ void GameCarousel::SetUserName(const QString& name) {
     if (m_userButton == nullptr) {
         return;
     }
-    m_userButton->setText(QStringLiteral("☺  %1  ▾").arg(name));
+    m_userButton->setText(name);
     m_userButton->setVisible(!name.isEmpty());
     PlaceAddButton();
 }
@@ -473,6 +465,31 @@ void GameCarousel::SetControllerCount(int count) {
     PlaceAddButton();
 }
 
+void GameCarousel::RefreshPaperTheme() {
+    if (m_themeGeneration == PhoenixTheme::Generation()) {
+        return;
+    }
+    m_themeGeneration = PhoenixTheme::Generation();
+    m_searchEdit->setStyleSheet(Paper::SearchPillStyle());
+    m_searchKey->setStyleSheet(Paper::SearchKeyStyle());
+    m_searchKey->adjustSize();
+    m_gearButton->setStyleSheet(Paper::RoundButtonStyle());
+    for (int kind = 0; kind < 4; ++kind) {
+        m_viewButtons[static_cast<size_t>(kind)]->setStyleSheet(Paper::ViewButtonStyle());
+        m_viewButtons[static_cast<size_t>(kind)]->setIcon(PaperViewIcon(kind));
+    }
+    m_gearButton->setIcon(PaperViewIcon(4));
+    m_userButton->setIcon(PaperViewIcon(8));
+    m_playButton->setIcon(PaperPlayIcon());
+    if (LibraryLayout()) {
+        m_addButton->setStyleSheet(Paper::RoundButtonStyle());
+        m_addButton->setIcon(PaperViewIcon(6));
+    }
+    m_sizeIcon->setPixmap(PaperCardsIcon());
+    m_buttonTextColor.clear();
+    UpdateMusicButton();
+}
+
 void GameCarousel::PlaceAddButton() {
     // Also called while the constructor is still making the buttons (SetControllerCount).
     if (m_addButton == nullptr || m_playButton == nullptr || m_settingsButton == nullptr ||
@@ -480,46 +497,53 @@ void GameCarousel::PlaceAddButton() {
         m_viewButtons.size() < 4) {
         return;
     }
+    RefreshPaperTheme();
     UpdateLibraryShown();
     if (LibraryLayout()) {
-        // Along the top, right to left: the user, settings, Add games, the search.
-        constexpr int top_y = 18;
-        const int right = viewport()->width() - std::clamp(viewport()->width() / 28, 28, 64);
+        // Along the top, right to left: the user, settings, Add games, Customize and the search.
+        const int top_y = Paper::TopY;
+        const int right = viewport()->width() - Paper::MarginX(viewport()->width());
         int x = right;
         if (m_userButton->isVisible()) {
             m_userButton->adjustSize();
-            m_userButton->setMinimumHeight(38);
+            m_userButton->setMinimumHeight(Paper::BarHeight);
             x -= m_userButton->width();
             m_userButton->move(x, top_y);
-            x -= 10;
+            x -= Paper::Gap;
         }
         m_gearButton->setVisible(true);
         x -= m_gearButton->width();
         m_gearButton->move(x, top_y);
-        x -= 10;
+        x -= Paper::Gap;
         if (!m_addButton->text().isEmpty()) {
             m_addButton->setText(QString{});
             m_addButton->setIcon(PaperViewIcon(6));
             m_addButton->setIconSize(QSize(20, 20));
-            m_addButton->setStyleSheet(m_gearButton->styleSheet());
+            m_addButton->setStyleSheet(Paper::RoundButtonStyle());
         }
-        m_addButton->setFixedSize(38, 38);
+        m_addButton->setFixedSize(Paper::RoundButton, Paper::RoundButton);
         x -= m_addButton->width();
         m_addButton->move(x, top_y);
         x -= 12;
+        m_customizeButton->setVisible(true);
+        m_customizeButton->adjustSize();
+        m_customizeButton->setMinimumHeight(Paper::BarHeight);
+        x -= m_customizeButton->width();
+        m_customizeButton->move(x, top_y);
+        x -= 12;
         m_searchEdit->setVisible(true);
-        m_searchEdit->setFixedWidth(std::clamp(viewport()->width() / 4, 200, 340));
+        m_searchEdit->setFixedWidth(Paper::SearchWidth(viewport()->width()));
         x -= m_searchEdit->width();
         m_searchEdit->move(x, top_y);
         m_searchKey->move(m_searchEdit->width() - m_searchKey->width() - 30,
                           (m_searchEdit->height() - m_searchKey->height()) / 2);
-        m_customizeButton->setVisible(false);
         // The controller chip at the bottom left, the line beside it painted.
         m_controllersButton->setText(m_controllerSummary.isEmpty() ? m_controllersButton->text()
                                                                     : m_controllerSummary);
         m_controllersButton->adjustSize();
-        m_controllersButton->move(std::clamp(viewport()->width() / 28, 28, 64),
-                                  viewport()->height() - 18 - m_controllersButton->height());
+        m_controllersButton->move(Paper::MarginX(viewport()->width()),
+                                  Paper::BottomCenterY(viewport()->height()) -
+                                      m_controllersButton->height() / 2);
     } else {
         m_searchEdit->setVisible(false);
         m_gearButton->setVisible(false);
@@ -605,25 +629,26 @@ void GameCarousel::PlaceAddButton() {
         const int checked = style == GameCard::Style::Case        ? 2
                             : style == GameCard::Style::Cartridge ? 3
                                                                   : 0;
-        int x = viewport()->width() - g.left - 4 * 34 - 3 * 4;
+        int x = viewport()->width() - g.left - 4 * Paper::ViewButtonW - 3 * Paper::ViewGap;
         for (size_t i = 0; i < m_viewButtons.size(); ++i) {
             QPushButton* const button = m_viewButtons[i];
             button->setVisible(library);
             button->setChecked(static_cast<int>(i) == checked);
             button->move(x, g.heading_y + 2);
-            x += 34 + 4;
+            x += Paper::ViewButtonW + Paper::ViewGap;
         }
     }
     if (m_sizeSlider != nullptr) {
         // The stack's card size is Customize's; the slider sizes the row's tiles.
         m_sizeSlider->setVisible(!Stacked());
         m_sizeIcon->setVisible(!Stacked());
-        const QPoint slider_place{viewport()->width() - 40 - m_sizeSlider->width(),
-                                  viewport()->height() - 36};
+        const int middle = Paper::BottomCenterY(viewport()->height());
+        const int right = viewport()->width() - Paper::MarginX(viewport()->width());
+        const QPoint slider_place{right - m_sizeSlider->width(),
+                                  middle - m_sizeSlider->height() / 2};
         if (m_sizeSlider->pos() != slider_place) {
             m_sizeSlider->move(slider_place);
         }
-        const int middle = slider_place.y() + m_sizeSlider->height() / 2;
         const QPoint icon_place{slider_place.x() - 8 - m_sizeIcon->width(),
                                 middle - m_sizeIcon->height() / 2};
         if (m_sizeIcon->pos() != icon_place) {
@@ -1293,8 +1318,8 @@ void DrawStackCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qr
         p.drawPixmap(art_rect, art, QRectF(art.rect()));
     } else {
         QLinearGradient fill{art_rect.topLeft(), art_rect.bottomRight()};
-        fill.setColorAt(0, PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D)));
-        fill.setColorAt(1, PhoenixTheme::Recolor(QColor(0xE8, 0x9E, 0x10)));
+        fill.setColorAt(0, Paper::Accent());
+        fill.setColorAt(1, Paper::EmberDeep());
         p.fillRect(art_rect, fill);
     }
     p.setClipPath(body_clip);
@@ -1313,7 +1338,7 @@ void DrawStackCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qr
     p.setClipping(false);
     if (centered && style == GameCard::Style::Plain) {
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D)), 3));
+        p.setPen(QPen(Paper::Accent(), 3));
         p.drawRoundedRect(local.adjusted(1.5, 1.5, -1.5, -1.5), radius, radius);
     }
     p.restore();
@@ -1432,9 +1457,9 @@ void GameCarousel::PaintLibrary(QPainter& p) {
     const GameCard::Style style = GameCard::CurrentStyle();
     const std::vector<int> rows = VisibleRows();
     const QModelIndex current = currentIndex();
-    const QColor text_color = PhoenixTheme::Recolor(QColor(0xF6, 0xEB, 0xDD));
-    const QColor muted = PhoenixTheme::Recolor(QColor(0xC9, 0xB9, 0xA8));
-    const QColor ember = PhoenixTheme::Recolor(QColor(0xFF, 0x5A, 0x1F));
+    const QColor text_color = Paper::Text();
+    const QColor muted = Paper::TextMuted();
+    const QColor ember = Paper::Ember();
 
     // A shade from the left and the bottom, so the hero and the grid read on any picture.
     {
@@ -1465,7 +1490,7 @@ void GameCarousel::PaintLibrary(QPainter& p) {
                                 meta_metrics.horizontalAdvance(badge) + 20.0, 24.0};
         p.setPen(Qt::NoPen);
         p.setBrush(ember);
-        p.drawRoundedRect(badge_rect, 12, 12);
+        p.drawRoundedRect(badge_rect, PhoenixTheme::Radius(12), PhoenixTheme::Radius(12));
         p.setPen(QColor(0xFF, 0xF6, 0xEC));
         p.drawText(badge_rect, Qt::AlignCenter, badge);
         const qulonglong seconds = current.siblingAtColumn(GameListModel::COLUMN_PLAY_TIME)
@@ -1481,17 +1506,28 @@ void GameCarousel::PaintLibrary(QPainter& p) {
         p.drawText(QPointF(badge_rect.right() + 14, g.hero_badge_y + 5), played);
 
         QFont title = font();
-        title.setPixelSize(std::clamp(area.height() / 12, 26, 60));
+        title.setPixelSize(Paper::HeroTitlePx(area.height()));
         title.setWeight(QFont::Black);
         p.setFont(title);
-        const int room = static_cast<int>((g.hero_art.isValid() ? g.hero_art.left() : area.width() * 0.62) -
+        const QFontMetrics title_metrics{title};
+        const int room = static_cast<int>((g.hero_art.isValid() ? g.hero_art.left() : area.width() * 0.72) -
                                           g.left - 24);
-        const QString name = QFontMetrics(title).elidedText(
+        const QString name = title_metrics.elidedText(
             current.data(GameListItemPath::TitleRole).toString(), Qt::ElideRight, std::max(160, room));
         p.setPen(QColor(0, 0, 0, 150));
         p.drawText(QPointF(g.left + 2, g.hero_title_y + 2), name);
         p.setPen(text_color);
         p.drawText(QPointF(g.left, g.hero_title_y), name);
+        // An ember underline beneath the title, fading out to the right.
+        const qreal underline_w = std::min<qreal>(title_metrics.horizontalAdvance(name), 220.0);
+        if (underline_w > 0.0) {
+            QLinearGradient underline{QPointF(g.left, 0), QPointF(g.left + underline_w, 0)};
+            underline.setColorAt(0, Paper::EmberLight());
+            underline.setColorAt(1, Paper::WithAlpha(Paper::Accent(), 0));
+            p.setPen(Qt::NoPen);
+            p.setBrush(underline);
+            p.drawRoundedRect(QRectF(g.left, g.hero_title_y + 8, underline_w, 3.0), 1.5, 1.5);
+        }
 
         // The case or cartridge, large, at the right: a click opens it or turns it over.
         if (g.hero_art.isValid()) {
@@ -1535,12 +1571,8 @@ void GameCarousel::PaintLibrary(QPainter& p) {
     }
 
     if (rows.empty()) {
-        QFont empty = font();
-        empty.setPixelSize(15);
-        p.setFont(empty);
-        p.setPen(muted);
-        p.drawText(QRectF(g.tiles), Qt::AlignLeft | Qt::AlignTop,
-                   tr("No games here yet. Add a folder with games (+ Add games)."));
+        Paper::PaintEmptyState(p, g.tiles, tr("Your library is empty"),
+                               tr("Add a folder with games with the + button at the top right."));
         p.restore();
         return;
     }
@@ -1551,16 +1583,7 @@ void GameCarousel::PaintLibrary(QPainter& p) {
         // The rack the cartridges stand in, its two screws at the top.
         const QRectF rack{static_cast<qreal>(g.tiles.left()), g.tiles.top() - m_libraryScroll,
                           static_cast<qreal>(g.tiles.width()), row_count * g.cell.height() + 40};
-        QLinearGradient fill{rack.topLeft(), rack.bottomLeft()};
-        fill.setColorAt(0.0, QColor(0x2A, 0x20, 0x19, 235));
-        fill.setColorAt(1.0, QColor(0x17, 0x11, 0x0D, 235));
-        p.setPen(QPen(QColor(0x3A, 0x2E, 0x25), 1.2));
-        p.setBrush(fill);
-        p.drawRoundedRect(rack, 20, 20);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0xFF, 0xC2, 0x3D, 210));
-        p.drawEllipse(QPointF(rack.left() + 16, rack.top() + 16), 4, 4);
-        p.drawEllipse(QPointF(rack.right() - 16, rack.top() + 16), 4, 4);
+        Paper::PaintRack(p, rack);
     }
     if (style == GameCard::Style::Case) {
         // A shelf under each row of cases.
@@ -1578,7 +1601,7 @@ void GameCarousel::PaintLibrary(QPainter& p) {
             p.setBrush(wood);
             p.drawRoundedRect(plank, 4, 4);
             p.fillRect(QRectF(plank.left() + 4, plank.top(), plank.width() - 8, 1.2),
-                       QColor(255, 220, 180, 60));
+                       Paper::WithAlpha(Paper::Cream(), 50));
         }
     }
 
@@ -1605,20 +1628,24 @@ void GameCarousel::PaintLibrary(QPainter& p) {
                 p.drawEllipse(QPointF(rect.center().x(), rect.bottom() + 9), rect.width() * 0.7, 10);
             }
             DrawCaseBox(p, index, rect, dpr, 0.0, picture);
+            if (switch2) {
+                const QRectF cover = GameCard::CaseCoverRect(rect);
+                Paper::PaintSwitch2Pill(p, QPointF(cover.right() - 6, cover.top() + 6));
+            }
             if (picked) {
                 p.setPen(QPen(ember, 2.5));
                 p.setBrush(Qt::NoBrush);
                 p.drawRoundedRect(rect.adjusted(rect.width() * 0.04 - 3, rect.height() * 0.04 - 3,
                                                 -rect.width() * 0.04 + 3, -rect.height() * 0.04 + 3),
-                                  8, 8);
+                                  PhoenixTheme::Radius(8), PhoenixTheme::Radius(8));
             }
             continue;
         }
         if (style == GameCard::Style::Cartridge) {
             // A slot in the rack, the cartridge in it and its name on a plate.
-            p.setPen(picked ? QPen(ember, 2.5) : QPen(QColor(0x2A, 0x21, 0x1B), 1));
-            p.setBrush(QColor(0x12, 0x0E, 0x0B, 235));
-            p.drawRoundedRect(rect, 14, 14);
+            p.setPen(picked ? QPen(ember, 2.5) : QPen(Paper::BorderSoft(), 1));
+            p.setBrush(PhoenixTheme::Recolor(QColor(0x12, 0x0E, 0x0B, 235)));
+            p.drawRoundedRect(rect, PhoenixTheme::Radius(14), PhoenixTheme::Radius(14));
             const qreal cart_h = rect.height() * 0.74;
             const qreal cart_w = cart_h * GameCard::CartridgeAspect;
             const QRectF cart{rect.center().x() - cart_w / 2, rect.top() + rect.height() * 0.05,
@@ -1635,9 +1662,12 @@ void GameCarousel::PaintLibrary(QPainter& p) {
                 p.drawPixmap(label, art, QRectF(art.rect()));
             }
             p.restore();
+            if (switch2) {
+                Paper::PaintSwitch2Pill(p, QPointF(label.right() - 4, label.top() + 4), 0.9);
+            }
             const QRectF plate{rect.left() + 10, rect.bottom() - 30, rect.width() - 20, 22};
             p.setPen(Qt::NoPen);
-            p.setBrush(QColor(0x2A, 0x21, 0x1B));
+            p.setBrush(PhoenixTheme::Recolor(QColor(0x2A, 0x21, 0x1B)));
             p.drawRoundedRect(plate, 7, 7);
             QFont plate_font = name_font;
             plate_font.setPixelSize(12);
@@ -1649,14 +1679,16 @@ void GameCarousel::PaintLibrary(QPainter& p) {
                                                            static_cast<int>(plate.width() - 10)));
             continue;
         }
-        // A cover: rounded, a "2" on Switch 2 games, an ember edge on the picked one.
+        // A cover: rounded, an NS2 pill on Switch 2 games, an ember edge on the picked one.
+        const qreal cover_radius = PhoenixTheme::Radius(14);
         QPainterPath shape;
-        shape.addRoundedRect(rect, 14, 14);
+        shape.addRoundedRect(rect, cover_radius, cover_radius);
         if (picked) {
-            for (int i = 1; i <= 6; ++i) {
-                p.setPen(QPen(QColor(0xFF, 0x6A, 0x2A, 70 - i * 10), 2));
+            for (int i = 1; i <= 3; ++i) {
+                p.setPen(QPen(Paper::WithAlpha(ember, 60 - i * 14), 2));
                 p.setBrush(Qt::NoBrush);
-                p.drawRoundedRect(rect.adjusted(-i * 1.5, -i * 1.5, i * 1.5, i * 1.5), 14 + i, 14 + i);
+                p.drawRoundedRect(rect.adjusted(-i * 1.8, -i * 1.8, i * 1.8, i * 1.8),
+                                  cover_radius + i, cover_radius + i);
             }
         }
         p.save();
@@ -1665,20 +1697,11 @@ void GameCarousel::PaintLibrary(QPainter& p) {
         if (!art.isNull()) {
             p.drawPixmap(rect, art, QRectF(art.rect()));
         } else {
-            p.fillRect(rect, QColor(0x2A, 0x21, 0x1B));
+            p.fillRect(rect, PhoenixTheme::Recolor(QColor(0x2A, 0x21, 0x1B)));
         }
         p.restore();
-        if (switch2 && style != GameCard::Style::Plain) {
-            const QRectF chip{rect.left() + 8, rect.top() + 8, 22, 22};
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(0x14, 0x10, 0x0D, 230));
-            p.drawRoundedRect(chip, 6, 6);
-            QFont chip_font = name_font;
-            chip_font.setPixelSize(12);
-            chip_font.setWeight(QFont::Black);
-            p.setFont(chip_font);
-            p.setPen(QColor(0xFF, 0xF6, 0xEC));
-            p.drawText(chip, Qt::AlignCenter, QStringLiteral("2"));
+        if (switch2 && style != GameCard::Style::Badge) {
+            Paper::PaintSwitch2Pill(p, QPointF(rect.right() - 6, rect.top() + 6));
         }
         p.setPen(picked ? QPen(ember, 3) : QPen(QColor(255, 255, 255, 20), 1));
         p.setBrush(Qt::NoBrush);
@@ -1872,10 +1895,10 @@ void GameCarousel::PaintStack(QPainter& p) {
                       metrics.height() + 12.0};
     p.setOpacity(std::max(0.0, 1.0 - 2.0 * std::abs(nearest.depth)));
     p.setFont(font);
-    p.setPen(QPen(PhoenixTheme::Recolor(QColor(0xFF, 0xC8, 0x3D)).darker(150), 1));
+    p.setPen(QPen(Paper::WithAlpha(Paper::Accent(), 150), 1));
     p.setBrush(PhoenixTheme::Recolor(QColor(0x20, 0x16, 0x10, 235)));
     p.drawRoundedRect(pill, pill.height() / 2.0, pill.height() / 2.0);
-    p.setPen(PhoenixTheme::Recolor(QColor(0xFF, 0xF4, 0xDA)));
+    p.setPen(Paper::Cream());
     p.drawText(pill, Qt::AlignCenter, shown);
     p.setOpacity(1.0);
 }

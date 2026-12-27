@@ -152,6 +152,7 @@ inline std::optional<std::vector<RegisterOperand>> RegisterOperands(const Instru
         operand(16);
         operand(32);
         break;
+    case 0x905:
     case 0xb05:
     case 0xd05:
         operand(16);

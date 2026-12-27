@@ -54,6 +54,7 @@
 #include "core/cpu_manager.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "core/frontend/graphics_context.h"
+#include "hid_core/hid_core.h"
 #include "input_common/drivers/keyboard.h"
 #include "input_common/drivers/mouse.h"
 #include "input_common/drivers/tas_input.h"
@@ -153,6 +154,8 @@ void GRenderWindow::Exit() {
 }
 
 GRenderWindow::~GRenderWindow() {
+    // The emulated controllers, console and devices hold callbacks in the engines.
+    QtCommon::system->HIDCore().UnloadInputDevices();
     input_subsystem->Shutdown();
 }
 

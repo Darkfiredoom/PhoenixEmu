@@ -11,7 +11,9 @@
 #undef VMA_IMPLEMENTATION
 #endif
 
+#include <array>
 #include <cstdlib>
+#include <ranges>
 #include <QProcess>
 #include <QSysInfo>
 #include <boost/algorithm/string/split.hpp>
@@ -40,6 +42,7 @@
 
 #include "about_dialog.h"
 #include "data_dialog.h"
+#include "save_recovery_dialog.h"
 #include "save_sync_dialog.h"
 #include "shader_recipe_dialog.h"
 #include "album_dialog.h"
@@ -844,8 +847,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     OnCheckGraphicsBackend();
 #endif
 
-    // Check for orphaned profiles and reset profile data if necessary
-    QtCommon::Content::FixProfiles();
+    // The config decides which NAND holds the users, so they are read again now that it is loaded.
+    QtCommon::system->GetProfileManager().ResetUserSaveFile();
+    SaveRecoveryDialog::Run(this);
 
     if (Settings::values.use_dev_keys.GetValue()) {
         Core::Crypto::KeyManager::Instance().ReloadKeys();
@@ -3264,6 +3268,58 @@ bool MainWindow::SelectAndSetCurrentUser(
     return true;
 }
 
+namespace {
+
+using Service::AM::AppletId;
+using Service::AM::AppletProgramId;
+
+constexpr std::array FirmwareApplets{
+    std::pair{AppletProgramId::OverlayDisplay, AppletId::OverlayDisplay},
+    std::pair{AppletProgramId::QLaunch, AppletId::QLaunch},
+    std::pair{AppletProgramId::Starter, AppletId::Starter},
+    std::pair{AppletProgramId::Auth, AppletId::Auth},
+    std::pair{AppletProgramId::Cabinet, AppletId::Cabinet},
+    std::pair{AppletProgramId::Controller, AppletId::Controller},
+    std::pair{AppletProgramId::DataErase, AppletId::DataErase},
+    std::pair{AppletProgramId::Error, AppletId::Error},
+    std::pair{AppletProgramId::NetConnect, AppletId::NetConnect},
+    std::pair{AppletProgramId::ProfileSelect, AppletId::ProfileSelect},
+    std::pair{AppletProgramId::SoftwareKeyboard, AppletId::SoftwareKeyboard},
+    std::pair{AppletProgramId::MiiEdit, AppletId::MiiEdit},
+    std::pair{AppletProgramId::Web, AppletId::Web},
+    std::pair{AppletProgramId::Shop, AppletId::Shop},
+    std::pair{AppletProgramId::PhotoViewer, AppletId::PhotoViewer},
+    std::pair{AppletProgramId::Settings, AppletId::Settings},
+    std::pair{AppletProgramId::OfflineWeb, AppletId::OfflineWeb},
+    std::pair{AppletProgramId::LoginShare, AppletId::LoginShare},
+    std::pair{AppletProgramId::WebAuth, AppletId::WebAuth},
+    std::pair{AppletProgramId::MyPage, AppletId::MyPage},
+};
+
+AppletId AppletIdOf(AppletProgramId program_id) {
+    const auto it = std::ranges::find(FirmwareApplets, program_id,
+                                      &decltype(FirmwareApplets)::value_type::first);
+    return it != FirmwareApplets.end() ? it->second : AppletId::None;
+}
+
+/// The program ID of the installed firmware applet whose program is this file, or 0.
+u64 FirmwareAppletAt(const QString& filename) {
+    const auto* const nand = QtCommon::system->GetFileSystemController().GetSystemNANDContents();
+    if (nand == nullptr) {
+        return 0;
+    }
+    const QFileInfo file{filename};
+    for (const auto& [program_id, applet_id] : FirmwareApplets) {
+        const auto nca = nand->GetEntryRaw(u64(program_id), FileSys::ContentRecordType::Program);
+        if (nca && QFileInfo{QString::fromStdString(nca->GetFullPath())} == file) {
+            return u64(program_id);
+        }
+    }
+    return 0;
+}
+
+} // Anonymous namespace
+
 void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                           StartGameType type) {
 #ifdef LICHII_NX_TOOLS
@@ -3289,6 +3345,13 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
     if (boot_in_progress || close_pending || mod_store_open || shutdown_game_in_progress) {
         return;
+    }
+    // Restart, the recent files and the command line know only the file. An applet started as an
+    // application doesn't get the arguments it needs.
+    if (params.applet_id == Service::AM::AppletId::Application) {
+        if (const u64 applet = FirmwareAppletAt(filename); applet != 0) {
+            params = LibraryAppletParameters(applet, AppletIdOf(AppletProgramId(applet)));
+        }
     }
     boot_in_progress = true;
     game_list->SetScanEnabled(false);
@@ -4043,6 +4106,10 @@ void MainWindow::OnEmulationStopped() {
     }
 
     emulation_running = false;
+    if (next_start_fullscreen) {
+        ui->action_Fullscreen->setChecked(*next_start_fullscreen);
+        next_start_fullscreen.reset();
+    }
     update_input_timer.setInterval(idle_input_update_timeout);
     ErrorDisplayRequestExit();
     nextendo_version_check.reset();
@@ -4905,11 +4972,14 @@ void MainWindow::OnMenuInstallToNAND() {
 
     install_progress = new QProgressDialog(QString{}, tr("Cancel"), 0, total_size, this);
     install_progress->setWindowFlags(windowFlags() & ~Qt::WindowMaximizeButtonHint);
-    install_progress->setAttribute(Qt::WA_DeleteOnClose, true);
     install_progress->setFixedWidth(installDialog.GetMinimumWidth() + 40);
     install_progress->show();
 
     for (const QString& file : files) {
+        // An install removes the installed version of its title before it copies anything.
+        if (install_progress->wasCanceled()) {
+            break;
+        }
         install_progress->setWindowTitle(tr("%n file(s) remaining", "", remaining));
         install_progress->setLabelText(
             tr("Installing file \"%1\"...").arg(QFileInfo(file).fileName()));
@@ -4965,7 +5035,10 @@ void MainWindow::OnMenuInstallToNAND() {
         --remaining;
     }
 
+    // Not WA_DeleteOnClose: closing the window cancels the install, which reads it until it ends.
+    // Progress still queued from the worker is delivered before the deletion.
     install_progress->close();
+    install_progress->deleteLater();
 
     if (detected_base_install) {
         QMessageBox::warning(
@@ -5280,6 +5353,7 @@ void MainWindow::ToggleFullscreen() {
     if (!emulation_running) {
         return;
     }
+    next_start_fullscreen.reset();
     if (ui->action_Fullscreen->isChecked()) {
         ShowFullscreen();
     } else {
@@ -5550,6 +5624,8 @@ void MainWindow::OnConfigure() {
     const u64 old_nextendo_pid = nextendo_pid();
 
     Settings::SetConfiguringGlobal(true);
+    UISettings::values.fullscreen =
+        next_start_fullscreen.value_or(ui->action_Fullscreen->isChecked());
     ConfigureDialog configure_dialog(this, hotkey_registry, input_subsystem.get(),
                                      vk_device_records, *QtCommon::system,
                                      !multiplayer_state->IsHostingPublicRoom());
@@ -5606,6 +5682,17 @@ void MainWindow::OnConfigure() {
 
         SetDefaultUIGeometry();
         RestoreUIState();
+    }
+    {
+        // The action follows the window while a game runs; the new start value waits for its end.
+        const bool start_fullscreen = UISettings::values.fullscreen.GetValue();
+        if (emulation_running) {
+            if (start_fullscreen != ui->action_Fullscreen->isChecked()) {
+                next_start_fullscreen = start_fullscreen;
+            }
+        } else {
+            ui->action_Fullscreen->setChecked(start_fullscreen);
+        }
     }
     InitializeHotkeys();
 
@@ -7323,54 +7410,7 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
     if (auto applet_nca =
             bis_system->GetEntry(u64(program_id), FileSys::ContentRecordType::Program);
         applet_nca) {
-        if (auto const applet_id =
-                [program_id] {
-                    using namespace Service::AM;
-                    switch (program_id) {
-                    case AppletProgramId::OverlayDisplay:
-                        return AppletId::OverlayDisplay;
-                    case AppletProgramId::QLaunch:
-                        return AppletId::QLaunch;
-                    case AppletProgramId::Starter:
-                        return AppletId::Starter;
-                    case AppletProgramId::Auth:
-                        return AppletId::Auth;
-                    case AppletProgramId::Cabinet:
-                        return AppletId::Cabinet;
-                    case AppletProgramId::Controller:
-                        return AppletId::Controller;
-                    case AppletProgramId::DataErase:
-                        return AppletId::DataErase;
-                    case AppletProgramId::Error:
-                        return AppletId::Error;
-                    case AppletProgramId::NetConnect:
-                        return AppletId::NetConnect;
-                    case AppletProgramId::ProfileSelect:
-                        return AppletId::ProfileSelect;
-                    case AppletProgramId::SoftwareKeyboard:
-                        return AppletId::SoftwareKeyboard;
-                    case AppletProgramId::MiiEdit:
-                        return AppletId::MiiEdit;
-                    case AppletProgramId::Web:
-                        return AppletId::Web;
-                    case AppletProgramId::Shop:
-                        return AppletId::Shop;
-                    case AppletProgramId::PhotoViewer:
-                        return AppletId::PhotoViewer;
-                    case AppletProgramId::Settings:
-                        return AppletId::Settings;
-                    case AppletProgramId::OfflineWeb:
-                        return AppletId::OfflineWeb;
-                    case AppletProgramId::LoginShare:
-                        return AppletId::LoginShare;
-                    case AppletProgramId::WebAuth:
-                        return AppletId::WebAuth;
-                    case AppletProgramId::MyPage:
-                        return AppletId::MyPage;
-                    default:
-                        return AppletId::None;
-                    }
-                }();
+        if (auto const applet_id = AppletIdOf(program_id);
             applet_id != Service::AM::AppletId::None) {
             QtCommon::system->GetFrontendAppletHolder().SetCurrentAppletId(applet_id);
             if (cabinet_mode)
@@ -8162,7 +8202,8 @@ void MainWindow::UpdateUISettings() {
     }
     UISettings::values.state = saveState();
     UISettings::values.single_window_mode = ui->action_Single_Window_Mode->isChecked();
-    UISettings::values.fullscreen = ui->action_Fullscreen->isChecked();
+    UISettings::values.fullscreen =
+        next_start_fullscreen.value_or(ui->action_Fullscreen->isChecked());
     UISettings::values.show_filter_bar = ui->action_Show_Filter_Bar->isChecked();
     UISettings::values.show_status_bar = ui->action_Show_Status_Bar->isChecked();
     UISettings::values.show_perf_overlay = ui->action_Show_Performance_Overlay->isChecked();

@@ -49,6 +49,11 @@ add_executable(tests
     core/memory_acquire.cpp
     core/builtin_patches.cpp
     core/builtin_font_glyphs.cpp
+    core/frontend_applet_launch.cpp
+    core/guest_service_stop.cpp
+    core/profile_manager_recovery.cpp
+    core/system_settings_save.cpp
+    core/window_system.cpp
     core/system_test_context.h
     video_core/ampere_branch_modifiers.cpp
     video_core/ampere_fast_fusion_logged.cpp
@@ -64,6 +69,7 @@ add_executable(tests
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
     frontend_common/pkmod.cpp
+    frontend_common/save_recovery.cpp
     core/vfs_vector.cpp
     core/file_sys_parsers.cpp
     input_common/calibration_lifetime.cpp

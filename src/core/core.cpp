@@ -576,6 +576,13 @@ struct System::Impl {
         if (host1x_core) {
             host1x_core->StopDevices();
         }
+        const bool guest_cores_started = cpu_manager.GuestCoresStarted();
+        if (services && guest_cores_started) {
+            // Stop the servers first so the services on the guest cores return, then wait for them
+            // before the host threads give up and the cores are shut down.
+            kernel.CloseServices();
+            kernel.WaitForGuestServices();
+        }
         services.reset();
         applet_manager.DropPendingProcess();
         step("stopping the CPU cores");

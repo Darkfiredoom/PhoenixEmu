@@ -55,6 +55,7 @@ private:
     void UpdateWidthText();
 
     std::unique_ptr<Ui::ConfigureUi> ui;
+    QCheckBox* fullscreen_box = nullptr;
     /// Sounds (menu_sounds.cpp): made in code, under the game list box.
     QCheckBox* menu_sounds_box = nullptr;
     QCheckBox* menu_ambient_box = nullptr;

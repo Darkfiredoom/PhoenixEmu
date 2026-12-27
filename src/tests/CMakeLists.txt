@@ -77,6 +77,7 @@ add_executable(tests
     video_core/storage_write_extent.cpp
     video_core/storage_buffer_control_flow.cpp
     video_core/cfg_program_bound.cpp
+    video_core/merge_leftover.cpp
     video_core/shader_call_recursion.cpp
     video_core/shader_goto_statement_limit.cpp
     video_core/unreached_code.cpp

@@ -757,6 +757,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_byte_addressed_r16 = true,
         // The arrays are indexed per invocation, which needs nonuniform indexing to be defined.
         .support_handle_table_arrays = device.IsSampledImageArrayNonUniformIndexingSupported(),
+        .needs_merge_leftover_removal = driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY,
         .index_storage_buffer_array = device.IsStorageBufferArrayNonUniformIndexingSupported(),
     };
     host_info.ApplyDescriptorLimitPolicy();

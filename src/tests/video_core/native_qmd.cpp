@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "video_core/native_qmd.h"
+#include "video_core/nx2_list_indirect.h"
 
 using Tegra::NativeQmdScheduler;
 using Address = NativeQmdScheduler::Address;
@@ -288,4 +289,15 @@ TEST_CASE("A QMD scheduler takes back the history an attempt dropped at its limi
     REQUIRE(signal(reference, 0x900000).empty());
     REQUIRE(own.StateCount() == 1);
     REQUIRE(own.SameStates(reference));
+}
+
+TEST_CASE("A list slot's dispatch width fits the device's group count by its size",
+          "[video_core][native_qmd]") {
+    using Tegra::Nx2ListIndirect::DispatchWidthBytes;
+    CHECK(DispatchWidthBytes(0xffffffffU, false) == 4);
+    CHECK(DispatchWidthBytes(0x7fffffffU, false) == 4);
+    CHECK(DispatchWidthBytes(0x40000000U, true) == 4);
+    CHECK(DispatchWidthBytes(0x40000000U, false) == 2);
+    CHECK(DispatchWidthBytes(65536, false) == 2); // Intel's Windows driver
+    CHECK(DispatchWidthBytes(65535, false) == 2); // The least Vulkan allows
 }

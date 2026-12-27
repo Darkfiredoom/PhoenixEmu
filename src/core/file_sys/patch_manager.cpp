@@ -71,6 +71,8 @@ struct BuiltinPatch {
     std::span<const BuiltinPatchState> states{};
     // Another built-in this one contains; it is skipped once this one is applied.
     std::string_view replaces{};
+    // Another built-in that must have applied for this one to apply.
+    std::string_view requires_patch{};
 };
 
 constexpr std::array<u8, 4> MAX_RESOLUTION_ORIGINAL{0xE8, 0x41, 0x00, 0x36};
@@ -386,6 +388,27 @@ constexpr std::array FPS_UNLOCK_RECORDS{
     BuiltinPatchRecord{0x3C46B30, CLOTH_DT_ROUTINE_S2, {}, true},
 };
 
+// The item menu shows a sharp copy of the scene from frame 1 of its animation, under a blurred copy
+// that fades. Closing plays the animation back from frame 10. The game's steps are whole there, but
+// FPS Unlock's stop between 1 and 0: the sharp copy was hidden and the scene behind the menu black
+// until the world was drawn again. The menus' on/off curves (type 0, in w11) now read the next
+// whole frame; the others keep the exact one (s8).
+constexpr size_t MENU_VISIBILITY_HOOK_OFFSET = 0x154FF48;
+constexpr size_t MENU_VISIBILITY_CAVE_OFFSET = 0x177F1E4;
+constexpr std::array<u8, 4> MENU_VISIBILITY_ORIGINAL{0xF0, 0x3F, 0x00, 0xA9}; // stp x16, x15, [sp]
+constexpr std::array<u8, 4> MENU_VISIBILITY_BRANCH{0xA7, 0xBC, 0x08, 0x14};   // b main+0x177F1E4
+constexpr std::array<u8, 16> MENU_VISIBILITY_PADDING{};
+constexpr std::array<u8, 16> MENU_VISIBILITY_ROUTINE{
+    0x4B, 0x00, 0x00, 0x35, 0x08, 0xC1, 0x24, 0x1E, // cbnz w11, +8 ; frintp s8, s8
+    0xF0, 0x3F, 0x00, 0xA9, 0x57, 0x43, 0xF7, 0x17, // stp x16, x15, [sp] ; b main+0x154FF4C
+};
+constexpr std::array MENU_VISIBILITY_RECORDS{
+    BuiltinPatchRecord{MENU_VISIBILITY_HOOK_OFFSET, MENU_VISIBILITY_BRANCH,
+                       MENU_VISIBILITY_ORIGINAL},
+    BuiltinPatchRecord{MENU_VISIBILITY_CAVE_OFFSET, MENU_VISIBILITY_ROUTINE,
+                       MENU_VISIBILITY_PADDING},
+};
+
 // Dark's timer state at 0 and the water slots to 0x98.
 constexpr std::array DYNAMIC_FPS_STATES{BuiltinPatchState{0x4E9FE00, 0x98}};
 // Dynamic FPS's state and the sound gate at 0xA0, then the step counters on a page of their own:
@@ -542,6 +565,14 @@ constexpr std::array BUILTIN_PATCHES{
         .records = FPS_UNLOCK_RECORDS,
         .states = FPS_UNLOCK_STATES,
         .replaces = "Dynamic FPS by Dark (built-in)",
+    },
+    BuiltinPatch{
+        .name = "Menu visibility (FPS Unlock)",
+        .title_id = 0x0400486024DEC000,
+        .module = "main",
+        .build_id = "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348",
+        .records = MENU_VISIBILITY_RECORDS,
+        .requires_patch = "FPS Unlock (built-in)",
     },
     BuiltinPatch{
         .name = "Dynamic FPS by Dark (built-in)",
@@ -1063,6 +1094,11 @@ std::vector<u8> PatchManager::PatchNSO(const std::vector<u8>& nso, const std::st
         if (std::find(replaced.cbegin(), replaced.cend(), patch.name) != replaced.cend()) {
             LOG_INFO(Loader, "    - Skipping \"{}\": included in an applied built-in patch",
                      patch.name);
+            continue;
+        }
+        if (!patch.requires_patch.empty() &&
+            std::find(applied.cbegin(), applied.cend(), patch.requires_patch) == applied.cend()) {
+            LOG_INFO(Loader, "    - Skipping \"{}\": requires \"{}\"", patch.name, patch.requires_patch);
             continue;
         }
         if (patch.build_id != build_id) {
@@ -1733,7 +1769,7 @@ std::vector<Patch> PatchManager::GetPatches(VirtualFile update_raw,
     }
 
     for (const auto& patch : BUILTIN_PATCHES) {
-        if (patch.title_id != title_id) {
+        if (patch.title_id != title_id || !patch.requires_patch.empty()) {
             continue;
         }
         const auto is_disabled = [&](std::string_view name) {

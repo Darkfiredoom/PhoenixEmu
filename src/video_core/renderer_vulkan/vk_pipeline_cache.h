@@ -145,6 +145,13 @@ public:
 private:
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
 
+    /// CurrentGraphicsPipeline by the key alone.
+    [[nodiscard]] GraphicsPipeline* LookupGraphicsPipeline();
+
+    /// The translation of a SamplesRectTextures pipeline for the textures bound now, made when
+    /// there is none. Null when its build is pending and the draw is skipped.
+    [[nodiscard]] GraphicsPipeline* PipelineForRectTextures(GraphicsPipeline* pipeline);
+
     /// FixedPipelineState::Refresh of graphics_key, keeping only the vertex attribute types the
     /// bound programs read (see VideoCommon::KeyedAttributeTypes).
     void RefreshGraphicsKey();

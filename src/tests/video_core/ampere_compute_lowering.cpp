@@ -53,10 +53,15 @@ TEST_CASE("Ampere surface reductions lower to SUATOM with every supported operat
                 signed_type.words[2] |= 1U << 9;
                 const auto signed_lowered = LowerToMaxwell(std::array{signed_type, Exit});
                 INFO(signed_lowered.error);
-                REQUIRE(signed_lowered);
-                CHECK(signed_lowered.instructions[0] == (0xea000000000004ffULL |
-                    (u64{guard} << 16) | (u64{op} << 29) | (u64{dimension} << 33) |
-                    (0x84ULL << 36) | (1ULL << 51)));
+                // The PTX ISA gives .s32 only to ADD, MIN and MAX.
+                if (op > 2) {
+                    REQUIRE_FALSE(signed_lowered);
+                } else {
+                    REQUIRE(signed_lowered);
+                    CHECK(signed_lowered.instructions[0] == (0xea000000000004ffULL |
+                        (u64{guard} << 16) | (u64{op} << 29) | (u64{dimension} << 33) |
+                        (0x84ULL << 36) | (1ULL << 51)));
+                }
                 auto invalid = instruction;
                 invalid.words[2] |= 2U << 9;
                 CHECK_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
@@ -106,6 +111,39 @@ TEST_CASE("Ampere SHF.L.U32.HI immediate without .W lowers to a clamping SHL", "
     // SHL R16, R250, R14 without .W (bit 39), so a shift of 32 or more gives zero.
     const auto& out = lowered.instructions;
     REQUIRE(std::find(out.begin(), out.end(), 0x5c48000000e7fa10ULL) != out.end());
+}
+
+TEST_CASE("Ampere BMSK clamps both shifts when the destination aliases either input",
+          "[video_core][ampere]") {
+    struct Mask {
+        u32 guard, dest, start, width;
+        Instruction instruction;
+    };
+    for (const auto& [guard, dest, start, width, mask] : {
+             // ELDEN RING's light list compute program, then two from Devil May Cry 5.
+             Mask{3, 16, 18, 25, {{0x1210321b, 0x19, 0, 0x000fc800}}},
+             Mask{7, 52, 7, 52, {{0x0734721b, 0x34, 0, 0x000fc800}}},
+             Mask{7, 13, 14, 13, {{0x0e0d721b, 0x0d, 0, 0x000fc800}}},
+             Mask{9, 23, 23, 68, {{0x1717921b, 0x44, 0, 0x000fc800}}},
+         }) {
+        const auto lowered = LowerToMaxwell(std::array{mask, Exit});
+        INFO(lowered.error);
+        REQUIRE(lowered);
+        REQUIRE(lowered.instructions.size() == 5);
+        const u64 predicate = u64{guard} << 16;
+        CHECK(lowered.instructions[0] == (0x010ffffffff0f0faULL | predicate));
+        CHECK(lowered.instructions[1] ==
+              (0x5c4800000000fafaULL | predicate | (u64{width} << 20)));
+        CHECK(lowered.instructions[2] == (0x044ffffffff0fafaULL | predicate));
+        CHECK(lowered.instructions[3] ==
+              (0x5c4800000000fa00ULL | predicate | (u64{start} << 20) | dest));
+    }
+    // Wrap mode (bit 75), an unknown source bit and RZ as the destination.
+    for (const auto invalid : {Instruction{{0x1514721b, 20, 0x800, 0}},
+                               Instruction{{0x1514721b, 0x114, 0, 0}},
+                               Instruction{{0x15ff721b, 20, 0, 0}}}) {
+        CHECK_FALSE(LowerToMaxwell(std::array{invalid, Exit}));
+    }
 }
 
 TEST_CASE("Ampere guarded UIADD3 lowers to a guarded IADD32I or IADD", "[video_core][ampere]") {

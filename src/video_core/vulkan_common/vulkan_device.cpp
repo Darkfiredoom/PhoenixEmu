@@ -2044,6 +2044,19 @@ void Device::RemoveUnsuitableExtensions() {
             properties.subgroup_size_control.maxSubgroupSize == GuestWarpSize;
         cooperative_hmma_16x16x16 =
             usable && has_shape(16) && IsGuestWarpSizeSupported(VK_SHADER_STAGE_COMPUTE_BIT);
+        // RDNA4 is the only AMD generation with bfloat16 shapes.
+        const bool rdna4_matrices =
+            std::ranges::any_of(shapes, [](const VkCooperativeMatrixPropertiesKHR& shape) {
+                return shape.AType == VK_COMPONENT_TYPE_BFLOAT16_KHR;
+            });
+        stale_task_draws = extensions.mesh_shader && rdna4_matrices &&
+                           (driver_id == VK_DRIVER_ID_AMD_PROPRIETARY ||
+                            driver_id == VK_DRIVER_ID_AMD_OPEN_SOURCE) &&
+                           properties.properties.driverVersion < VK_MAKE_VERSION(2, 0, 373);
+        if (stale_task_draws) {
+            LOG_INFO(Render_Vulkan, "AMD RDNA4 driver before 2.0.373: command buffers are not "
+                                    "reused, because mesh draws in reused ones can crash it");
+        }
         // EDEN_NX2_NO_COOPMAT=1: keep the guest's HMMA in the software path (workaround for the
         // AMDVLK/LLPC crash of Ocarina of Time's anti-aliasing network output pass, #3643).
         if (std::getenv("EDEN_NX2_NO_COOPMAT") != nullptr) {

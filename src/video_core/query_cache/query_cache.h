@@ -381,13 +381,16 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
         FinishReads(cpu_addr, True(query_base->flags & QueryFlagBits::HasTimestamp) ? 16 : 4);
         u8* const pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
         u8* const pointer_timestamp = impl->device_memory.template GetPointer<u8>(cpu_addr + 8);
-        auto& shadow = Tegra::Nx2MirrorShadow::Get();
+        auto& direct_words = Tegra::Nx2DirectReleaseWords::Get();
+        if (mirrored && direct_words.Contains(addr)) {
+            // The word got a direct release since the puller sent this one.
+            if (!is_synced) {
+                impl->pending_unregister.push_back(query_location);
+            }
+            return;
+        }
         if (pointer == nullptr) [[unlikely]] {
             // Unmapped since the report: nothing to write.
-        } else if (mirrored && shadow.Diverts(cpu_addr)) {
-            u32 guest;
-            std::memcpy(&guest, pointer, sizeof(guest));
-            shadow.Set(cpu_addr, static_cast<u32>(query_base->value), guest);
         } else if (True(query_base->flags & QueryFlagBits::HasTimestamp)) {
             u64 timestamp = impl->gpu.GetTicks();
             if (pointer_timestamp != nullptr) {
@@ -399,7 +402,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             std::memcpy(pointer, &value, sizeof(value));
         }
         if (!mirrored && counter_type == QueryType::Payload) {
-            shadow.NoteDirectRelease(cpu_addr, addr);
+            direct_words.Note(addr);
         }
         Tegra::Nx2SemaphoreWaiters::Get().OnWrite(
             cpu_addr, static_cast<u32>(query_base->value),
@@ -434,11 +437,14 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
             u8* pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
             u8* pointer_timestamp = impl->device_memory.template GetPointer<u8>(cpu_addr + 8);
             FinishReads(cpu_addr, has_timestamp ? 16 : 4);
-            auto& shadow = Tegra::Nx2MirrorShadow::Get();
-            if (mirrored && shadow.Diverts(cpu_addr)) {
-                u32 guest;
-                std::memcpy(&guest, pointer, sizeof(guest));
-                shadow.Set(cpu_addr, payload, guest);
+            auto& direct_words = Tegra::Nx2DirectReleaseWords::Get();
+            if (mirrored && direct_words.Contains(addr)) {
+                // The word got a direct release since the puller sent this one.
+                streamer->Free(new_query_id);
+                return;
+            }
+            if (pointer == nullptr) {
+                // Unmapped: nothing to write.
             } else if (has_timestamp) {
                 u64 timestamp = impl->gpu.GetTicks();
                 u64 value = static_cast<u64>(payload);
@@ -448,7 +454,7 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
                 std::memcpy(pointer, &payload, sizeof(payload));
             }
             if (!mirrored) {
-                shadow.NoteDirectRelease(cpu_addr, addr);
+                direct_words.Note(addr);
             }
             Tegra::Nx2SemaphoreWaiters::Get().OnWrite(
                 cpu_addr, payload, Tegra::Nx2SemaphoreWaiters::Source::PayloadRelease);

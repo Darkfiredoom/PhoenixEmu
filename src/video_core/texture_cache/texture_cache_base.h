@@ -69,6 +69,9 @@ using namespace Common::Literals;
 struct ImageViewInOut {
     u32 index{};
     bool blacklist{};
+    /// The image takes the resolution scale of the render targets bound now, which the caller
+    /// updates before (Shader::ImageDescriptor::is_pixel_state).
+    bool follow_targets{};
     ImageViewId id{};
 };
 
@@ -532,6 +535,11 @@ private:
 
     void RefreshContents(Image& image, ImageId image_id);
 
+    using DownloadMap = decltype(std::declval<Runtime&>().DownloadStagingBuffer(size_t{}, true));
+    /// A deferred staging buffer to download an image into. Nothing when there is no memory for
+    /// one, nor for the next 60 frames.
+    std::optional<DownloadMap> TryDownloadStagingBuffer(size_t size);
+
     /// Upload data from guest to an image
     template <typename StagingBuffer>
     void UploadImageContents(Image& image, StagingBuffer& staging_buffer);
@@ -884,6 +892,7 @@ private:
 
     u64 modification_tick = 0;
     u64 frame_tick = 0;
+    u64 download_oom_retry_frame = 0;
     u64 scale_epoch = 0;
 
     std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;

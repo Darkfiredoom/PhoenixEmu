@@ -26,10 +26,11 @@ class Scheduler;
 /// The split GPU thread's back's slots for GPU-written command list words the host GPU takes
 /// over (Nx2ListIndirect). A slot is SlotBytes of device-local memory: the list's words as the
 /// back found them at the list's place (the snapshot, raw), and at DispatchOffset the same three
-/// as DispatchNativeCompute takes a grid: width, height & 0xffff, depth & 0xffff (a
-/// VkDispatchIndirectCommand). Holds keep a slot from being used again: the front's while its
-/// macros' words hold the slot's placeholders, the back's while a QMD's grid or a word compute
-/// dispatches bind as constant buffer data holds them.
+/// as DispatchNativeCompute takes a grid: width (its low 16 bits on a device with a lower limit,
+/// DispatchWidthBytes), height & 0xffff, depth & 0xffff (a VkDispatchIndirectCommand). Holds keep
+/// a slot from being used again: the front's while its macros' words hold the slot's placeholders,
+/// the back's while a QMD's grid or a word compute dispatches bind as constant buffer data holds
+/// them.
 ///
 /// The words the front's inline uploads put placeholders in are owed words: while one holds its
 /// placeholder in guest memory, a compute dispatch that binds it as constant buffer data gets the
@@ -40,8 +41,9 @@ public:
     static constexpr u32 SlotBytes = 32;
     static constexpr u32 DispatchOffset = 16;
 
-    explicit Nx2ListSlots(MemoryAllocator& memory_allocator_, Scheduler& scheduler_)
-        : memory_allocator{memory_allocator_}, scheduler{scheduler_} {}
+    explicit Nx2ListSlots(MemoryAllocator& memory_allocator_, Scheduler& scheduler_,
+                          u32 width_bytes_)
+        : memory_allocator{memory_allocator_}, scheduler{scheduler_}, width_bytes{width_bytes_} {}
 
     /// Any thread (the front's): a slot nobody holds, held for the caller.
     [[nodiscard]] std::optional<u32> Acquire() {
@@ -186,6 +188,7 @@ private:
 
     MemoryAllocator& memory_allocator;
     Scheduler& scheduler;
+    const u32 width_bytes; ///< Of the width word at DispatchOffset (DispatchWidthBytes)
     vk::Buffer buffer;
     vk::Buffer readback; ///< Read's, host-visible
     std::array<std::atomic<u32>, SlotCount> holds{};

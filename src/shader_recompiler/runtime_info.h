@@ -102,6 +102,9 @@ struct RuntimeInfo {
     bool scaled_noperspective_inputs{};
     std::map<IR::Attribute, IR::Attribute> previous_stage_legacy_stores_mapping;
 
+    /// The viewport a primitive goes to is added to its layer (needs Profile::support_viewport_mask).
+    bool viewport_relative_layer{};
+
     bool convert_depth_mode{};
     bool force_early_z{};
     std::array<f32, 2> fragment_depth_clamp_range{};

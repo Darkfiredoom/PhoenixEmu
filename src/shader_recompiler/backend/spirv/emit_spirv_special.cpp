@@ -135,6 +135,13 @@ void AlphaTest(EmitContext& ctx) {
     ctx.OpKill();
     ctx.AddLabel(true_label);
 }
+
+/// The viewport is added to the layer the shader writes, which is 0 when it writes none.
+void SetViewportRelativeLayer(EmitContext& ctx) {
+    if (ctx.clear_viewport_relative_layer) {
+        ctx.OpStore(ctx.layer, ctx.u32_zero_value);
+    }
+}
 } // Anonymous namespace
 
 void EmitPrologue(EmitContext& ctx) {
@@ -179,6 +186,7 @@ void EmitPrologue(EmitContext& ctx) {
     if (ctx.stage == Stage::VertexB || ctx.stage == Stage::Geometry) {
         SetFixedPipelinePointSize(ctx);
     }
+    SetViewportRelativeLayer(ctx);
     if (ctx.stage == Stage::Task) {
         EmitMeshPrologue(ctx);
     }
@@ -219,6 +227,7 @@ void EmitEmitVertex(EmitContext& ctx, const IR::Value& stream) {
     }
     // Restore fixed pipeline point size after emitting the vertex
     SetFixedPipelinePointSize(ctx);
+    SetViewportRelativeLayer(ctx);
     RestoreNoPerspectiveOutputs(ctx, scaled);
 }
 

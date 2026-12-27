@@ -19,6 +19,8 @@ struct PendingImageDownload {
     std::shared_ptr<Image> retired_image{};
     /// The GPU submission tick at deletion (0 on OpenGL).
     u64 retired_tick{};
+    /// The image's modification tick when the download was queued.
+    u64 modification_tick{};
 
     Image& GetImage(Common::SlotVector<Image>& images) const {
         return retired_image ? *retired_image : images[object_id];

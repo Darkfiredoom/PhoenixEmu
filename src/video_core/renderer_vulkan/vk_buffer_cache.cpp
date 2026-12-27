@@ -207,7 +207,8 @@ u64 Buffer::NewestUseTick(u64 offset, u64 size) const noexcept {
     return newest;
 }
 
-Buffer::TexelView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format) {
+Buffer::TexelView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format,
+                               bool is_image) {
     if (!device) {
         // Null buffer supported, return a null descriptor
         return {};
@@ -216,8 +217,9 @@ Buffer::TexelView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFo
         offset = 0;
         size = 0;
     }
+    const auto [vk_format, features] = MaxwellToVK::TexelBufferFormat(*device, format, is_image);
     const u64 stamp = scheduler->CurrentTick();
-    const u32 format_key = static_cast<u32>(format);
+    const u32 format_key = static_cast<u32>(vk_format);
     const auto is_free = [this](u64 last_use) { return scheduler->IsFree(last_use); };
     const auto retire = [this](vk::BufferView&& handle) {
         runtime->RetireTexelView(std::move(handle));
@@ -225,8 +227,15 @@ Buffer::TexelView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFo
     if (TexelView found = views.Find(offset, size, format_key, stamp)) {
         return found;
     }
-    const VkFormat vk_format =
-        MaxwellToVK::SurfaceFormat(*device, FormatType::Buffer, false, format).format;
+    const VkBufferUsageFlags2CreateInfoKHR sampled_usage{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO_KHR,
+        .pNext = nullptr,
+        .usage = VK_BUFFER_USAGE_2_UNIFORM_TEXEL_BUFFER_BIT_KHR,
+    };
+    const bool sampled_only =
+        device->IsKhrMaintenance5Supported() &&
+        !device->IsFormatSupported(vk_format, VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT,
+                                   FormatType::Buffer);
     VkResult result = VK_SUCCESS;
     // A failed creation sweeps as well and retries once. Once the driver's view table is full, this
     // is the only place the views the GPU has finished get dropped; without it the failure latches
@@ -235,7 +244,7 @@ Buffer::TexelView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFo
         try {
             auto view = device->GetLogical().CreateBufferView({
                 .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
-                .pNext = nullptr,
+                .pNext = sampled_only ? &sampled_usage : nullptr,
                 .flags = 0,
                 .buffer = *buffer,
                 .format = vk_format,
@@ -532,10 +541,6 @@ StagingBufferRef BufferCacheRuntime::UploadStagingBuffer(size_t size) {
 
 StagingBufferRef BufferCacheRuntime::DownloadStagingBuffer(size_t size, bool deferred) {
     return staging_pool.Request(size, MemoryUsage::Download, deferred);
-}
-
-VkFormat BufferCacheRuntime::TexelBufferFormat(VideoCore::Surface::PixelFormat format) const {
-    return MaxwellToVK::SurfaceFormat(device, FormatType::Buffer, false, format).format;
 }
 
 void BufferCacheRuntime::FreeDeferredStagingBuffer(StagingBufferRef& ref) {
@@ -1139,15 +1144,13 @@ void BufferCacheRuntime::BindTransformFeedbackBuffers(VideoCommon::HostBindings<
     });
 }
 
-void BufferCacheRuntime::BindTextureBuffer(Buffer& buffer, u32 offset, u32 size,
-                                           VideoCore::Surface::PixelFormat format) {
+void BufferCacheRuntime::BindTexelBuffer(Buffer& buffer, u32 offset, u32 size,
+                                         VideoCore::Surface::PixelFormat format, bool is_image) {
     if (format == VideoCore::Surface::PixelFormat::Invalid) {
         format = VideoCore::Surface::PixelFormat::R8_UNORM;
     }
     NoteCheckUse(buffer.Handle(), offset, size, UploadReorderCheck::Source::Texel);
-    constexpr VkFormatFeatureFlags features =
-        VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT | VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT;
-    const VkFormat host_format = TexelBufferFormat(format);
+    const auto [host_format, features] = MaxwellToVK::TexelBufferFormat(device, format, is_image);
     const u32 block_size = std::max<u32>(VideoCore::Surface::BytesPerBlock(format), 1U);
     const bool null_descriptor = device.HasNullDescriptor();
     Buffer* const dummy = null_descriptor ? nullptr : &NullTexelBuffer();
@@ -1174,8 +1177,8 @@ void BufferCacheRuntime::BindTextureBuffer(Buffer& buffer, u32 offset, u32 size,
                                                   choice.offset, choice.range, host_format);
             return;
         }
-        const Buffer::TexelView view =
-            buffer.View(static_cast<u32>(choice.offset), static_cast<u32>(choice.range), format);
+        const Buffer::TexelView view = buffer.View(static_cast<u32>(choice.offset),
+                                                   static_cast<u32>(choice.range), format, is_image);
         if (view.handle != VK_NULL_HANDLE) {
             guest_descriptor_queue.AddTexelBuffer(view.handle, view.stamp);
             return;
@@ -1208,7 +1211,7 @@ void BufferCacheRuntime::BindTextureBuffer(Buffer& buffer, u32 offset, u32 size,
             return;
         }
         const Buffer::TexelView view =
-            dummy->View(0, static_cast<u32>(choice.range), format);
+            dummy->View(0, static_cast<u32>(choice.range), format, is_image);
         if (view.handle != VK_NULL_HANDLE) {
             guest_descriptor_queue.AddTexelBuffer(view.handle, view.stamp);
             return;

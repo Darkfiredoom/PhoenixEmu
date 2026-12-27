@@ -1531,6 +1531,17 @@ StagingBufferRef TextureCacheRuntime::DownloadStagingBuffer(size_t size, bool de
     return staging_buffer_pool.Request(size, MemoryUsage::Download, deferred);
 }
 
+std::optional<StagingBufferRef> TextureCacheRuntime::TryDownloadStagingBuffer(size_t size) {
+    try {
+        return DownloadStagingBuffer(size, true);
+    } catch (const vk::Exception& exception) {
+        if (exception.GetResult() == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+            return std::nullopt;
+        }
+        throw;
+    }
+}
+
 bool TextureCacheRuntime::CopyPackedDepthStencil(
     VkImage image, PixelFormat format, VkFormat host_format, std::span<const VkBuffer> src_buffers,
     std::span<const size_t> offsets, std::span<const BufferImageCopy> copies, bool upload,

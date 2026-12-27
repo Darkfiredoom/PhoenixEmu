@@ -47,11 +47,7 @@ u32 ReadSemaphoreWord(DmaPusher& dma_pusher, GPUVAddr address) {
             },
             VideoCommon::DrainSite::SemaphoreFlush);
     }
-    const u32 word = dma_pusher.memory_manager.Read<u32>(address);
-    if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
-        return Nx2MirrorShadow::Get().Read(*device, word).value_or(word);
-    }
-    return word;
+    return dma_pusher.memory_manager.Read<u32>(address);
 }
 
 // With the GPU thread split (gpu_split.h) the rasterizer belongs to the back thread: work that
@@ -652,8 +648,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                                     : VideoCommon::QueryPropertiesFlags::HasTimeout;
         // The full front view values releases at their original addresses. A second release
         // would change its decisions; mirroring belongs only to the non-view path.
-        const GPUVAddr mirror =
-            g_nx2_ampere && !ViewApplies() ? Nx2SemaphoreMirror(sequence_address) : 0;
+        GPUVAddr mirror = g_nx2_ampere && !ViewApplies() ? Nx2SemaphoreMirror(sequence_address) : 0;
+        if (mirror != 0 && Nx2DirectReleaseWords::Get().Contains(mirror)) {
+            mirror = 0;
+        }
         OnBack(
             [rasterizer = dma_pusher.rasterizer, sequence_address, mirror, properties, payload] {
                 rasterizer->Query(sequence_address, VideoCommon::QueryType::Payload, properties,
@@ -843,9 +841,6 @@ void Puller::ProcessSemaphoreExecute(DmaPusher& dma_pusher, u32 argument) {
         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Fence);
         ReleaseFences(dma_pusher);
         word = dma_pusher.memory_manager.Read<u32>(address);
-        if (const auto shadow_device = dma_pusher.memory_manager.GpuToCpuAddress(address)) {
-            word = Nx2MirrorShadow::Get().Read(*shadow_device, *word).value_or(*word);
-        }
     }
     if (word && !ready(*word)) {
         static std::atomic<u32> reported{};

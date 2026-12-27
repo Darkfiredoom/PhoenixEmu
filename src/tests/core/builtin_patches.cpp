@@ -152,6 +152,10 @@ u32 PatchMain(PatchManagerTestContext& context, const FileSys::PatchManager::Bui
 }
 
 constexpr size_t DynamicStateSize = 0x98;
+constexpr size_t MenuVisibilityHookOffset = sizeof(Loader::NSOHeader) + 0x154FF48;
+constexpr size_t MenuVisibilityRoutineOffset = sizeof(Loader::NSOHeader) + 0x177F1E4;
+constexpr u32 MenuVisibilityOriginalInstruction = 0xA9003FF0; // stp x16, x15, [sp]
+constexpr u32 MenuVisibilityHookInstruction = 0x1408BCA7;     // b main+0x177F1E4
 constexpr size_t WaterHookOffset = sizeof(Loader::NSOHeader) + 0x475F8;
 constexpr size_t WaterMulOffset = sizeof(Loader::NSOHeader) + 0x4760C;
 constexpr size_t WaterRoutineOffset = sizeof(Loader::NSOHeader) + 0x3C46300;
@@ -334,6 +338,8 @@ std::vector<u8> MakeDynamicMain() {
     std::memcpy(nso.data(), &header, sizeof(header));
     std::memcpy(nso.data() + DynamicCallOffset, &DynamicOriginalInstruction,
                 sizeof(DynamicOriginalInstruction));
+    std::memcpy(nso.data() + MenuVisibilityHookOffset, &MenuVisibilityOriginalInstruction,
+                sizeof(u32));
     std::memcpy(nso.data() + WaterHookOffset, &WaterOriginalInstruction,
                 sizeof(WaterOriginalInstruction));
     std::memcpy(nso.data() + WaterMulOffset, &WaterMulOriginalInstruction,
@@ -514,6 +520,37 @@ TEST_CASE("Built-in FPS Unlock defaults on and replaces Dynamic FPS", "[patch_ma
     const auto unrelated = context.Manager(OtherTitleId).GetPatches();
     REQUIRE(std::ranges::find(unrelated, DynamicFps, &FileSys::Patch::name) == unrelated.end());
     REQUIRE(std::ranges::find(unrelated, FpsUnlock, &FileSys::Patch::name) == unrelated.end());
+}
+
+TEST_CASE("FPS Unlock rounds the frame of a menu's on/off curves up", "[patch_manager]") {
+    auto nso = MakeDynamicMain();
+    bool applies = true;
+    PatchManagerTestContext context;
+    SECTION("Unmodified main") {}
+    SECTION("Unknown hook word") {
+        std::memcpy(nso.data() + MenuVisibilityHookOffset, &NopInstruction, sizeof(u32));
+        applies = false;
+    }
+    SECTION("The slot is in use") {
+        nso[MenuVisibilityRoutineOffset] = 1;
+        applies = false;
+    }
+    SECTION("Only Dark's Dynamic FPS is enabled") {
+        Settings::values.disabled_addons[OcarinaTitleId] = {std::string{FpsUnlock}};
+        applies = false;
+    }
+
+    const auto patched = context.Manager().PatchNSO(nso, "main");
+    if (applies) {
+        REQUIRE(WordAt(patched, MenuVisibilityHookOffset) == MenuVisibilityHookInstruction);
+        REQUIRE(Common::HexToString(std::span{patched}.subspan(MenuVisibilityRoutineOffset, 16)) ==
+                "4B00003508C1241EF03F00A95743F717");
+    } else {
+        REQUIRE(WordAt(patched, MenuVisibilityHookOffset) == WordAt(nso, MenuVisibilityHookOffset));
+        REQUIRE(std::equal(nso.begin() + MenuVisibilityRoutineOffset,
+                           nso.begin() + MenuVisibilityRoutineOffset + 16,
+                           patched.begin() + MenuVisibilityRoutineOffset));
+    }
 }
 
 TEST_CASE("Built-in FPS Unlock skips the sound gate's sites only as a whole patch",

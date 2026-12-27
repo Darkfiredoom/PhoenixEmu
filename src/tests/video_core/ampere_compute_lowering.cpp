@@ -53,10 +53,15 @@ TEST_CASE("Ampere surface reductions lower to SUATOM with every supported operat
                 signed_type.words[2] |= 1U << 9;
                 const auto signed_lowered = LowerToMaxwell(std::array{signed_type, Exit});
                 INFO(signed_lowered.error);
-                REQUIRE(signed_lowered);
-                CHECK(signed_lowered.instructions[0] == (0xea000000000004ffULL |
-                    (u64{guard} << 16) | (u64{op} << 29) | (u64{dimension} << 33) |
-                    (0x84ULL << 36) | (1ULL << 51)));
+                // The PTX ISA gives .s32 only to ADD, MIN and MAX.
+                if (op > 2) {
+                    REQUIRE_FALSE(signed_lowered);
+                } else {
+                    REQUIRE(signed_lowered);
+                    CHECK(signed_lowered.instructions[0] == (0xea000000000004ffULL |
+                        (u64{guard} << 16) | (u64{op} << 29) | (u64{dimension} << 33) |
+                        (0x84ULL << 36) | (1ULL << 51)));
+                }
                 auto invalid = instruction;
                 invalid.words[2] |= 2U << 9;
                 CHECK_FALSE(LowerToMaxwell(std::array{invalid, Exit}));

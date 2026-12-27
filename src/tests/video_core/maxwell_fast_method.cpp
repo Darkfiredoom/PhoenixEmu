@@ -1795,6 +1795,10 @@ TEST_CASE("Acquires on a queue semaphore word with direct releases ignore the se
     compute.SetNativeMacroMode(&macros, positions);
     compute.BindRasterizer(&f.rasterizer);
     Tegra::Control::ChannelState channel_state{0};
+    channel_state.memory_manager =
+        std::shared_ptr<Tegra::MemoryManager>(&f.memory, [](Tegra::MemoryManager*) {});
+    f.rasterizer.InitializeChannel(channel_state);
+    f.rasterizer.BindChannel(channel_state);
     Tegra::DmaPusher dma_pusher{f.system, f.memory, channel_state};
     dma_pusher.BindRasterizer(&f.rasterizer);
     const auto accuracy = Settings::values.current_gpu_accuracy;
@@ -1807,6 +1811,7 @@ TEST_CASE("Acquires on a queue semaphore word with direct releases ignore the se
     Access::Start(split, f.system);
     SCOPE_EXIT {
         split.Stop();
+        f.rasterizer.ReleaseChannel(channel_state.bind_id);
         Tegra::Nx2ClearSemaphoreRegions();
         Tegra::g_nx2_ampere = ampere;
         Settings::values.current_gpu_accuracy = accuracy;

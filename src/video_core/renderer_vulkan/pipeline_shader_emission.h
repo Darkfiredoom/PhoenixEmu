@@ -38,6 +38,14 @@ inline void KeepKnownRouting(Shader::IR::Program& program, u64 shader_hash) {
     }
 }
 
+/// The stages whose accesses with one possible buffer go straight to it on NVIDIA. Searching every
+/// bound buffer at each access took its driver 9 to 13 s per Ocarina tree pipeline, against 2 s.
+/// The other graphics stages call one shared search instead.
+[[nodiscard]] constexpr bool RoutesSingleCandidates(Shader::Stage stage) noexcept {
+    return stage == Shader::Stage::Compute || stage == Shader::Stage::Task ||
+           stage == Shader::Stage::Mesh;
+}
+
 /// Adjusts the SPIR-V emission profile when the Vulkan pipeline stage chains
 /// VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT{.requiredSubgroupSize = GuestWarpSize},
 /// preventing Wave64 partition broadcasts (lane >= 32) on 32-wide stages.

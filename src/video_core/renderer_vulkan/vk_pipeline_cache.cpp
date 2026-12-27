@@ -3805,8 +3805,8 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             if (VideoCommon::Nx2Perf::Verify()) {
                 const Shader::Profile stage_profile =
                     StageProfileForSubgroupSize(device, profile, program, &runtime_info);
-                reference_spirv[stage_index] =
-                    EmitSPIRV(stage_profile, runtime_info, program, binding);
+                reference_spirv[stage_index] = EmitPipelineShader(
+                    stage_profile, runtime_info, program, binding, key.unique_hashes[index]);
             }
         } else {
             const auto begin = std::chrono::steady_clock::now();

@@ -63,6 +63,9 @@ u64 GeneratedFrames() {
 }
 
 bool GeneratingNow() {
+    if (!Requested()) {
+        return false;
+    }
     return idle_presents.load(std::memory_order_relaxed) < IdlePresentsToFullRate;
 }
 
@@ -79,6 +82,17 @@ bool Requested() {
 bool MotionWanted() {
     return Settings::values.frame_gen.GetValue() &&
            Settings::values.frame_gen_type.GetValue() == Settings::FrameGenType::AmdFsr;
+}
+
+void FallBackToBuiltIn(const char* reason) {
+    if (Settings::AmdFrameGenFallback()) {
+        return;
+    }
+    Settings::SetAmdFrameGenFallback();
+    LOG_WARNING(Render_Vulkan,
+                "AMD frame generation: {}; using the built-in Optical Flow/FSR 3 frame "
+                "generation instead",
+                reason);
 }
 
 #ifdef _WIN32
@@ -129,6 +143,7 @@ struct State {
     PFN_vkQueueSubmit queue_submit{};
     std::mutex* submit_mutex{};
     bool used_by_earlier_game{}; ///< A game that stopped had AMD's swapchain in this process
+    u32 swapchain_generation{};  ///< Swapchains AMD's runtime created this session
 };
 
 State& GetState() {
@@ -137,6 +152,15 @@ State& GetState() {
 }
 
 std::atomic<u64> prepared_frame{0};
+
+void ReleaseRuntime(State& state) {
+    if (!state.api) {
+        return;
+    }
+    state.api = nullptr;
+    state.runtime.reset();
+    state.used_by_earlier_game = FfxRuntime::FrameGenerationLoaded();
+}
 
 VkResult SubmitToGameQueue(uint32_t count, const VkSubmitInfo* submits, VkFence fence) {
     State& state = GetState();
@@ -343,6 +367,9 @@ void Flush(const Device& device) {
 
 ffxReturnCode_t DispatchFrameGeneration(ffxDispatchDescFrameGeneration* params, void* user) {
     State& state = *static_cast<State*>(user);
+    if (!state.api || !state.frame_gen_context) {
+        return FFX_API_RETURN_ERROR;
+    }
     const ffxReturnCode_t result =
         state.api->dispatch(&state.frame_gen_context, &params->header);
     if (FgCapture::Enabled() && state.owner != nullptr) {
@@ -383,6 +410,10 @@ ffxReturnCode_t DispatchFrameGeneration(ffxDispatchDescFrameGeneration* params, 
 }
 
 void DestroyRetired(State& state, bool all) {
+    if (!state.api) {
+        state.retired.clear();
+        return;
+    }
     std::erase_if(state.retired, [&](Retired& entry) {
         // Prepare passes recorded against it were submitted frames ago by now.
         if (!all && state.present_count < entry.present_count + 16) {
@@ -399,13 +430,15 @@ void RetireFrameGenContext(State& state) {
     if (!state.frame_gen_context) {
         return;
     }
-    ffxConfigureDescFrameGeneration config{};
-    config.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
-    config.swapChain = state.swapchain;
-    config.frameGenerationEnabled = false;
-    config.frameID = state.configured_frame_id;
-    state.api->configure(&state.frame_gen_context, &config.header);
-    state.retired.push_back({state.frame_gen_context, state.present_count});
+    if (state.api) {
+        ffxConfigureDescFrameGeneration config{};
+        config.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+        config.swapChain = state.swapchain;
+        config.frameGenerationEnabled = false;
+        config.frameID = state.configured_frame_id;
+        state.api->configure(&state.frame_gen_context, &config.header);
+        state.retired.push_back({state.frame_gen_context, state.present_count});
+    }
     state.frame_gen_context = nullptr;
     state.generating = false;
 }
@@ -459,6 +492,9 @@ std::optional<std::pair<u64, std::string>> NewestFsr3(const Api& api, VkDeviceCo
 
 bool CreateFrameGenContext(State& state, const Device& device, VkExtent2D display,
                            VkFormat format) {
+    if (!state.api) {
+        return false;
+    }
     VkDeviceContext vk_context = DeviceContext(device);
     ffxCreateBackendVKDesc backend{};
     backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
@@ -550,20 +586,21 @@ VkSwapchainKHR CreateSwapchain(const Device& device, std::mutex& submit_mutex,
     if (!Requested()) {
         return VK_NULL_HANDLE;
     }
+    if (device.IsIntegrated()) {
+        FallBackToBuiltIn("integrated GPU (AMD's runtime frame generation is for discrete cards)");
+        return VK_NULL_HANDLE;
+    }
     if (!device.GetFrameGenPresentQueue()) {
-        return VK_NULL_HANDLE; // logged by the device
+        FallBackToBuiltIn("no spare present queue on this GPU");
+        return VK_NULL_HANDLE;
     }
     State& state = GetState();
     std::scoped_lock lock{state.mutex};
     // AMD's runtime kept something of a stopped game's device: the next game in the same process
     // crashed in the Vulkan loader (a null handle) after its generation context was made. It is
-    // unloaded at Shutdown now; should it have stayed loaded, present without it.
+    // unloaded at Shutdown now; should it have stayed loaded, use the built-in generator.
     if (state.used_by_earlier_game) {
-        static bool logged = false;
-        if (!std::exchange(logged, true)) {
-            LOG_WARNING(Render_Vulkan, "AMD frame generation: off for this game; restart PhoenixEmu "
-                                       "to use it again after stopping a game");
-        }
+        FallBackToBuiltIn("AMD's runtime kept the stopped game's device");
         return VK_NULL_HANDLE;
     }
     if (!state.runtime) {
@@ -571,6 +608,7 @@ VkSwapchainKHR CreateSwapchain(const Device& device, std::mutex& submit_mutex,
     }
     state.api = state.runtime.get();
     if (!state.api) {
+        FallBackToBuiltIn("AMD's FidelityFX runtime is not available");
         return VK_NULL_HANDLE;
     }
     state.device = *device.GetLogical();
@@ -732,6 +770,11 @@ VkSwapchainKHR CreateSwapchain(const Device& device, std::mutex& submit_mutex,
                                  "a normal swapchain",
                   result);
         state.swapchain_context = nullptr;
+        state.functions = {};
+        state.swapchain = VK_NULL_HANDLE;
+        state.owner = nullptr;
+        ReleaseRuntime(state);
+        FallBackToBuiltIn("no swapchain version worked");
         return VK_NULL_HANDLE;
     }
     state.swapchain = swapchain;
@@ -740,7 +783,26 @@ VkSwapchainKHR CreateSwapchain(const Device& device, std::mutex& submit_mutex,
     state.display = create_info.imageExtent;
     state.format = create_info.imageFormat;
     state.context_retries = 0;
+    ++state.swapchain_generation;
     if (!CreateFrameGenContext(state, device, create_info.imageExtent, create_info.imageFormat)) {
+        if (state.swapchain_generation <= 1) {
+            LOG_WARNING(Render_Vulkan, "AMD frame generation: context creation failed, using the "
+                                       "built-in generator");
+            if (state.swapchain_context) {
+                state.api->destroy_context(&state.swapchain_context, nullptr);
+                state.swapchain_context = nullptr;
+            }
+            if (swapchain && state.functions.pOutDestroySwapchainFFXAPI) {
+                state.functions.pOutDestroySwapchainFFXAPI(*device.GetLogical(), swapchain, nullptr,
+                                                           nullptr);
+            }
+            state.swapchain = VK_NULL_HANDLE;
+            state.functions = {};
+            state.owner = nullptr;
+            ReleaseRuntime(state);
+            FallBackToBuiltIn("frame generation context creation failed");
+            return VK_NULL_HANDLE;
+        }
         LOG_WARNING(Render_Vulkan, "AMD frame generation: presenting without generation");
     }
     return swapchain;
@@ -749,7 +811,7 @@ VkSwapchainKHR CreateSwapchain(const Device& device, std::mutex& submit_mutex,
 void WaitForPresents() {
     State& state = GetState();
     std::scoped_lock lock{state.mutex};
-    if (!state.swapchain_context) {
+    if (!state.swapchain_context || !state.api) {
         return;
     }
     ffxDispatchDescFrameGenerationSwapChainWaitForPresentsVK wait{};
@@ -765,18 +827,21 @@ void DestroySwapchain(const Device& device, VkSwapchainKHR swapchain) {
     // presents later, on the next swapchain, after its own was gone: going fullscreen (a new
     // swapchain) lost the device seconds later. The caller has idled the device, so nothing
     // recorded against it is still running.
-    RetireFrameGenContext(state);
-    DestroyRetired(state, true);
-    if (state.swapchain_context) {
-        state.api->destroy_context(&state.swapchain_context, nullptr);
-        state.swapchain_context = nullptr;
-    }
-    if (swapchain && state.functions.pOutDestroySwapchainFFXAPI) {
-        state.functions.pOutDestroySwapchainFFXAPI(*device.GetLogical(), swapchain, nullptr,
-                                                   nullptr);
+    if (state.api) {
+        RetireFrameGenContext(state);
+        DestroyRetired(state, true);
+        if (state.swapchain_context) {
+            state.api->destroy_context(&state.swapchain_context, nullptr);
+            state.swapchain_context = nullptr;
+        }
+        if (swapchain && state.functions.pOutDestroySwapchainFFXAPI) {
+            state.functions.pOutDestroySwapchainFFXAPI(*device.GetLogical(), swapchain, nullptr,
+                                                       nullptr);
+        }
     }
     state.swapchain = VK_NULL_HANDLE;
     state.functions = {};
+    state.owner = nullptr;
 }
 
 /// Forgets one game's frames: the next game's first present asked AMD to generate from the last
@@ -796,11 +861,12 @@ void ResetFrames(State& state) {
 void Shutdown() {
     State& state = GetState();
     std::scoped_lock lock{state.mutex};
-    if (!state.api) {
-        return;
-    }
     RetireFrameGenContext(state);
     DestroyRetired(state, true);
+    if (state.swapchain_context && state.api) {
+        state.api->destroy_context(&state.swapchain_context, nullptr);
+    }
+    state.swapchain_context = nullptr;
     ResetFrames(state);
     state.owner = nullptr;
     // The next game loads AMD's runtime afresh once the last holder (FSR 4 goes first) lets go.
@@ -810,16 +876,31 @@ void Shutdown() {
     state.used_by_earlier_game = FfxRuntime::FrameGenerationLoaded();
     state.device = VK_NULL_HANDLE;
     state.swapchain = VK_NULL_HANDLE;
+    state.functions = {};
+    state.swapchain_generation = 0;
 }
 
 std::vector<VkImage> GetImages(const Device& device, VkSwapchainKHR swapchain) {
     State& state = GetState();
+    std::scoped_lock lock{state.mutex};
+    if (!state.api || !state.functions.pOutGetSwapchainImagesKHR) {
+        return {};
+    }
     u32 count = 0;
-    vk::Check(state.functions.pOutGetSwapchainImagesKHR(*device.GetLogical(), swapchain, &count,
-                                                        nullptr));
+    VkResult result = state.functions.pOutGetSwapchainImagesKHR(*device.GetLogical(), swapchain,
+                                                                &count, nullptr);
+    if (result != VK_SUCCESS || count == 0) {
+        LOG_WARNING(Render_Vulkan, "AMD frame generation: swapchain image count failed ({})",
+                    result);
+        return {};
+    }
     std::vector<VkImage> images(count);
-    vk::Check(state.functions.pOutGetSwapchainImagesKHR(*device.GetLogical(), swapchain, &count,
-                                                        images.data()));
+    result = state.functions.pOutGetSwapchainImagesKHR(*device.GetLogical(), swapchain, &count,
+                                                       images.data());
+    if (result != VK_SUCCESS) {
+        LOG_WARNING(Render_Vulkan, "AMD frame generation: swapchain images failed ({})", result);
+        return {};
+    }
     images.resize(count);
     return images;
 }
@@ -827,6 +908,9 @@ std::vector<VkImage> GetImages(const Device& device, VkSwapchainKHR swapchain) {
 VkResult AcquireNextImage(const Device& device, VkSwapchainKHR swapchain, VkSemaphore semaphore,
                           u32* image_index) {
     State& state = GetState();
+    if (!state.api || !state.functions.pOutAcquireNextImageKHR) {
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
     return state.functions.pOutAcquireNextImageKHR(*device.GetLogical(), swapchain,
                                                    (std::numeric_limits<u64>::max)(), semaphore,
                                                    VK_NULL_HANDLE, image_index);
@@ -835,6 +919,9 @@ VkResult AcquireNextImage(const Device& device, VkSwapchainKHR swapchain, VkSema
 VkResult Present(VkQueue queue, const VkPresentInfoKHR& info, const PresentTarget& target) {
     State& state = GetState();
     std::scoped_lock lock{state.mutex};
+    if (!state.api || !state.functions.pOutQueuePresentKHR) {
+        return VK_ERROR_FEATURE_NOT_PRESENT;
+    }
     ++state.present_count;
     DestroyRetired(state, false);
     if (state.owner != nullptr) {
@@ -843,14 +930,17 @@ VkResult Present(VkQueue queue, const VkPresentInfoKHR& info, const PresentTarge
     // A rebuild in a burst of window resizes can fail while older contexts are still alive: try
     // again once they're gone (about once a second, a few times).
     if (!state.frame_gen_context && state.swapchain && state.owner && !state.prepare_failed &&
-        state.context_retries < 5 && state.present_count % 60 == 0) {
+        Requested() && state.context_retries < 5 && state.present_count % 60 == 0) {
         ++state.context_retries;
         DestroyRetired(state, false);
         if (CreateFrameGenContext(state, *state.owner, state.display, state.format)) {
             LOG_INFO(Render_Vulkan, "AMD frame generation: back on after a retry");
         }
     }
-    if (state.frame_gen_context) {
+    if (state.frame_gen_context && !state.api) {
+        RetireFrameGenContext(state);
+    }
+    if (state.frame_gen_context && state.api) {
         const bool generate = target.frame_id != 0;
         ffxConfigureDescFrameGeneration config{};
         config.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
@@ -894,6 +984,7 @@ VkResult Present(VkQueue queue, const VkPresentInfoKHR& info, const PresentTarge
                                      "off",
                       result);
             RetireFrameGenContext(state);
+            FallBackToBuiltIn("configure failed");
         } else {
             state.configured_frame_id = config.frameID;
             if (generate) {
@@ -931,7 +1022,7 @@ void Prepare(Scheduler& scheduler, const PrepareInputs& in) {
     {
         State& state = GetState();
         std::scoped_lock lock{state.mutex};
-        if (!state.frame_gen_context || state.prepare_failed) {
+        if (!state.frame_gen_context || state.prepare_failed || !state.api) {
             return;
         }
     }
@@ -945,7 +1036,7 @@ void Prepare(Scheduler& scheduler, const PrepareInputs& in) {
     scheduler.Record([in, camera, frame_time_ms](vk::CommandBuffer cmdbuf) {
         State& state = GetState();
         std::scoped_lock lock{state.mutex};
-        if (!state.frame_gen_context || state.prepare_failed) {
+        if (!state.frame_gen_context || state.prepare_failed || !state.api) {
             return;
         }
         constexpr VkAccessFlags WRITES =
@@ -1041,6 +1132,8 @@ void Prepare(Scheduler& scheduler, const PrepareInputs& in) {
             state.prepare_failed = true;
             LOG_ERROR(Render_Vulkan, "AMD frame generation: prepare failed ({}), generation off",
                       result);
+            RetireFrameGenContext(state);
+            FallBackToBuiltIn("prepare failed");
             return;
         }
         static bool logged = false;

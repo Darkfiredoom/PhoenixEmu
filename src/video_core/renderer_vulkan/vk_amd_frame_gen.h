@@ -44,6 +44,10 @@ namespace AmdFrameGen {
 /// Whether AMD's frame generation swapchain is in use (it is set up when PhoenixEmu starts).
 [[nodiscard]] bool SwapchainActive();
 
+/// Stops using AMD's runtime frame generation for the rest of the session and logs why; the
+/// built-in Optical Flow/FSR 3 generator takes over.
+void FallBackToBuiltIn(const char* reason);
+
 /// Creates AMD's frame generation swapchain in place of vkCreateSwapchainKHR. Returns
 /// VK_NULL_HANDLE when it can't (missing DLL, no spare present queue, creation failed); the caller
 /// then creates a normal swapchain.

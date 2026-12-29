@@ -569,15 +569,27 @@ void Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities) {
             ++frame_gen_failures;
         }
     }
+    if (frame_gen_swapchain) {
+        images = AmdFrameGen::GetImages(device, frame_gen_swapchain);
+        if (images.empty()) {
+            LOG_WARNING(Render_Vulkan,
+                        "AMD frame generation: its swapchain returned no images, using a normal "
+                        "swapchain");
+            AmdFrameGen::FallBackToBuiltIn("its swapchain returned no images");
+            AmdFrameGen::DestroySwapchain(device, frame_gen_swapchain);
+            AmdFrameGen::Shutdown();
+            frame_gen_swapchain = VK_NULL_HANDLE;
+            ++frame_gen_failures;
+        }
+    }
     if (!frame_gen_swapchain) {
         // Don't add code within this and the swapchain creation.
         swapchain = device.GetLogical().CreateSwapchainKHR(swapchain_ci);
+        images = swapchain.GetImages();
     }
 
     extent = swapchain_ci.imageExtent;
 
-    images = frame_gen_swapchain ? AmdFrameGen::GetImages(device, frame_gen_swapchain)
-                                 : swapchain.GetImages();
     image_count = static_cast<u32>(images.size());
 #ifdef __ANDROID__
     // Android is already ordered the same as Switch.

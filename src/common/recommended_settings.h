@@ -20,6 +20,15 @@ struct HostProfile {
     bool steam_deck{false};        ///< A Valve Steam Deck (LCD or OLED)
 };
 
+/// Whether AMD's FidelityFX frame generation runtime is recommended for this PC: Windows, a
+/// discrete AMD card with enough video memory, and enough system RAM. Integrated AMD GPUs
+/// (Radeon 780M and similar) and low-memory PCs keep the built-in Optical Flow/FSR 3 generator.
+[[nodiscard]] inline bool RecommendedAmdFrameGen(const HostProfile& host) {
+    constexpr u64 GiB = u64{1} << 30;
+    return host.windows && host.amd && !host.integrated && host.vram_bytes >= 7 * GiB &&
+           host.ram_bytes >= 24 * GiB;
+}
+
 /// PhoenixEmu's recommended settings for a PC. This table is the only place that lists them:
 /// change a value here to change what "Find Best Settings" writes. The first part is upstream
 /// Lichii's developer table with PhoenixEmu's own defaults where they differ; the last part is
@@ -115,11 +124,12 @@ void ForEachRecommendedSetting(Values& config, const HostProfile& host, Func&& f
     // AMD frame generation keeps about 1.5 GB of RAM for itself: a PC with 16 GB runs out with
     // it (build 11 reports of error 1455 and whole-PC freezes), and it needs a card that holds
     // the game's frame rate.
-    const bool frame_generation =
-        host.windows && host.amd && medium_card && host.ram_bytes >= 24 * GiB;
+    const bool frame_generation = RecommendedAmdFrameGen(host);
     entry(config.frame_gen, frame_generation);
     entry(config.frame_gen_type,
-          host.windows && host.amd ? FrameGenType::AmdFsr : config.frame_gen_type.GetValue(true));
+          frame_generation ? FrameGenType::AmdFsr
+          : host.windows && host.amd ? FrameGenType::Fsr3
+                                     : config.frame_gen_type.GetValue(true));
     // The scene's render size: full on a 12 GB card, lower where video memory or the GPU is
     // short. (On a PC limited by its CPU a lower preset doesn't add frames.)
     entry(config.oot_fsr_preset, large_card    ? OotFsrPreset::NativeAa

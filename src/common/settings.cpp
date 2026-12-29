@@ -10,6 +10,7 @@
 #include <exception>
 #include <stdexcept>
 #endif
+#include <atomic>
 #include <compare>
 #include <cstddef>
 #include <filesystem>
@@ -432,13 +433,25 @@ void UpdateRescalingInfo(u64 program_id) {
     TranslateResolutionInfo(setup, info);
 }
 
+namespace {
+std::atomic<bool> amd_frame_gen_fallback{false};
+} // Anonymous namespace
+
+void SetAmdFrameGenFallback() {
+    amd_frame_gen_fallback.store(true, std::memory_order_relaxed);
+}
+
+bool AmdFrameGenFallback() {
+    return amd_frame_gen_fallback.load(std::memory_order_relaxed);
+}
+
 bool BuiltInAmdFrameGen() {
 #ifdef _WIN32
     static const bool forced = [] {
         const char* const value = std::getenv("EDEN_NX2_FFX_FG");
         return value != nullptr && value[0] == '1';
     }();
-    return forced;
+    return forced || AmdFrameGenFallback();
 #else
     return true;
 #endif

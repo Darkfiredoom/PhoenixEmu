@@ -6598,7 +6598,16 @@ void MainWindow::OfferRecommendedSettings() {
         Settings::values.gpu_accuracy = Settings::GpuAccuracy::Low;
         Settings::values.current_gpu_accuracy = Settings::GpuAccuracy::Low;
 #ifdef _WIN32
-        Settings::values.frame_gen_type = Settings::FrameGenType::AmdFsr;
+        {
+            QString host_text;
+            const Settings::HostProfile host = RecommendedHost(host_text);
+            if (Settings::RecommendedAmdFrameGen(host)) {
+                Settings::values.frame_gen_type = Settings::FrameGenType::AmdFsr;
+            } else if (host.amd && Settings::values.frame_gen_type.GetValue() ==
+                                       Settings::FrameGenType::AmdFsr) {
+                Settings::values.frame_gen_type = Settings::FrameGenType::Fsr3;
+            }
+        }
 #endif
         Settings::UpdateGPUAccuracy();
         OnSaveConfig();

@@ -177,3 +177,49 @@ TEST_CASE("A backup only restores recommended settings", "[recommended_settings]
     after[label] = before.at(label);
     CHECK(after == before);
 }
+
+TEST_CASE("AMD runtime frame generation is recommended only on discrete AMD Windows PCs",
+          "[recommended_settings]") {
+    Settings::HostProfile host;
+    host.windows = true;
+    host.amd = true;
+    host.integrated = false;
+    host.vram_bytes = u64{8} << 30;
+    host.ram_bytes = u64{32} << 30;
+    CHECK(Settings::RecommendedAmdFrameGen(host));
+
+    host.integrated = true;
+    CHECK_FALSE(Settings::RecommendedAmdFrameGen(host));
+    host.integrated = false;
+
+    host.ram_bytes = u64{16} << 30;
+    CHECK_FALSE(Settings::RecommendedAmdFrameGen(host));
+    host.ram_bytes = u64{32} << 30;
+
+    host.vram_bytes = u64{4} << 30;
+    CHECK_FALSE(Settings::RecommendedAmdFrameGen(host));
+    host.vram_bytes = u64{8} << 30;
+
+    host.amd = false;
+    CHECK_FALSE(Settings::RecommendedAmdFrameGen(host));
+    host.amd = true;
+
+    host.windows = false;
+    CHECK_FALSE(Settings::RecommendedAmdFrameGen(host));
+}
+
+TEST_CASE("Recommended settings keep integrated AMD GPUs on the built-in frame generator",
+          "[recommended_settings]") {
+    auto settings = std::make_unique<Settings::Values>();
+    Settings::HostProfile host;
+    host.windows = true;
+    host.amd = true;
+    host.integrated = true;
+    host.vram_bytes = u64{4} << 30;
+    host.ram_bytes = u64{12} << 30;
+    Settings::ForEachRecommendedSetting(*settings, host, [](auto& setting, const auto& value) {
+        setting.SetValue(value);
+    });
+    CHECK_FALSE(settings->frame_gen.GetValue());
+    CHECK(settings->frame_gen_type.GetValue() == Settings::FrameGenType::Fsr3);
+}

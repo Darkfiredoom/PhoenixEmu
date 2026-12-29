@@ -694,8 +694,8 @@ bool AssembleCore(std::span<const u8> recipe, const X::Result& extracted, u32 ca
     r.Get<u64>();
     r.Get<u32>();
     const u32 recipe_cache_version = r.Get<u32>();
-    const bool upgrade_v54_to_v55 = (recipe_cache_version == 54 && cache_version == 55);
-    if (recipe_cache_version != cache_version && !upgrade_v54_to_v55) {
+    const bool upgrade_v54 = (recipe_cache_version == 54 && cache_version >= 55);
+    if (recipe_cache_version != cache_version && !upgrade_v54) {
         throw std::runtime_error(
             fmt::format("precompile recipe cache version {} cannot assemble for {}",
                         recipe_cache_version, cache_version));
@@ -788,11 +788,11 @@ bool AssembleCore(std::span<const u8> recipe, const X::Result& extracted, u32 ca
     }
 
     const u32 state_count = r.Get<u32>();
-    const size_t input_state_size = upgrade_v54_to_v55 ? StateSizeV54 : StateSize;
+    const size_t input_state_size = upgrade_v54 ? StateSizeV54 : StateSize;
     std::vector<std::vector<u8>> states(state_count);
     for (auto& state : states) {
         const Bytes raw_state = r.Take(input_state_size);
-        if (upgrade_v54_to_v55) {
+        if (upgrade_v54) {
             state.resize(StateSize, 0);
             std::memcpy(state.data(), raw_state.data(), V55InsertOffset);
             const std::array<u32, 2> default_sample_mask{0xffffu, ~0u};

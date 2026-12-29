@@ -225,7 +225,8 @@ TEST_CASE("ShaderPrecache: programs that cannot be lowered are refused", "[video
     REQUIRE(lowered.code.empty());
 }
 
-TEST_CASE("ShaderPrecache: v54 recipe upgrades cleanly to pipeline cache v55", "[video_core]") {
+TEST_CASE("ShaderPrecache: v54 recipe upgrades cleanly to pipeline cache v55 and v56",
+          "[video_core]") {
     std::vector<u8> body;
     auto put = [&](const auto& v) {
         const auto* p = reinterpret_cast<const u8*>(&v);
@@ -263,23 +264,27 @@ TEST_CASE("ShaderPrecache: v54 recipe upgrades cleanly to pipeline cache v55", "
     REQUIRE(header.has_value());
     REQUIRE(header->cache_version == 54);
 
-    // Put the v54 recipe in a temp folder and verify FindRecipe accepts it for cache_version 55.
-    TempDir dir;
-    WriteBytes(dir.path / "oot.nx2recipe",
-               std::string_view{reinterpret_cast<const char*>(recipe.data()), recipe.size()});
-    const auto found =
-        VideoCommon::Nx2Precompile::FindRecipe(0x0400486024DEC000ULL, dir.path, 55);
-    REQUIRE(found.has_value());
-    REQUIRE(found->header.cache_version == 54);
+    for (const u32 cache_version : {55u, 56u}) {
+        INFO(cache_version);
+        // Put the v54 recipe in a temp folder and verify FindRecipe accepts it for this build.
+        TempDir dir;
+        WriteBytes(dir.path / "oot.nx2recipe",
+                   std::string_view{reinterpret_cast<const char*>(recipe.data()), recipe.size()});
+        const auto found = VideoCommon::Nx2Precompile::FindRecipe(0x0400486024DEC000ULL, dir.path,
+                                                                  cache_version);
+        REQUIRE(found.has_value());
+        REQUIRE(found->header.cache_version == 54);
 
-    FileSys::Nx2ShaderExtract::Result extracted{};
-    VideoCommon::Nx2Recipe::Report report{};
-    const auto precompiled = VideoCommon::Nx2Recipe::Assemble(recipe, extracted, 55, report, 1);
-    REQUIRE(precompiled.size() >= 24);
-    REQUIRE(std::memcmp(precompiled.data(), "NX2PREP1", 8) == 0);
-    u32 out_version = 0;
-    std::memcpy(&out_version, precompiled.data() + 8, sizeof(u32));
-    REQUIRE(out_version == 55);
+        FileSys::Nx2ShaderExtract::Result extracted{};
+        VideoCommon::Nx2Recipe::Report report{};
+        const auto precompiled =
+            VideoCommon::Nx2Recipe::Assemble(recipe, extracted, cache_version, report, 1);
+        REQUIRE(precompiled.size() >= 24);
+        REQUIRE(std::memcmp(precompiled.data(), "NX2PREP1", 8) == 0);
+        u32 out_version = 0;
+        std::memcpy(&out_version, precompiled.data() + 8, sizeof(u32));
+        REQUIRE(out_version == cache_version);
+    }
 }
 
 TEST_CASE("ShaderPrecache: ReadProgramFingerprints, AssembleToFile, and skip state",

@@ -1177,8 +1177,16 @@ constexpr u32 MAX_FRAME_GEN_MULTIPLIER = 4;
 [[nodiscard]] FrameGenType FrameGenTypeInUse();
 
 /// Whether AMD FSR frame generation is the one built from the FidelityFX SDK (no AMD runtime):
-/// always on Linux and macOS; on Windows only for a test (EDEN_NX2_FFX_FG=1).
+/// always on Linux and macOS; on Windows only for a test (EDEN_NX2_FFX_FG=1) or after AMD's
+/// runtime frame generation fell back to it this session.
 [[nodiscard]] bool BuiltInAmdFrameGen();
+
+/// Whether AMD's runtime frame generation fell back to the built-in generator this session.
+[[nodiscard]] bool AmdFrameGenFallback();
+
+/// Makes AMD's runtime frame generation fall back to the built-in generator for the rest of the
+/// session (integrated GPU, missing runtime, or a failure setting it up).
+void SetAmdFrameGenFallback();
 
 [[nodiscard]] size_t FrameGenGenerations();
 

@@ -1816,7 +1816,9 @@ void EmitContext::DefineInputs(const IR::Program& program) {
     if (info.uses_local_invocation_id) {
         local_invocation_id = DefineInput(*this, U32[3], false, spv::BuiltIn::LocalInvocationId);
     }
-    if (info.uses_invocation_id) {
+    // A tessellation control program indexes its outputs by the invocation ID, also when it
+    // never reads the ID itself.
+    if (info.uses_invocation_id || stage == Stage::TessellationControl) {
         invocation_id = DefineInput(*this, U32[1], false, spv::BuiltIn::InvocationId);
     }
     if (info.uses_invocation_info &&
@@ -2242,9 +2244,8 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
             const Id zero_vector = ConstantComposite(
                 F32[4], f32_zero_value, f32_zero_value, f32_zero_value, f32_zero_value);
             for (size_t i = 0; i < output_clip_distance_varyings.size(); ++i) {
-                const std::optional<Id> initializer =
-                    stage == Stage::TessellationControl ? std::nullopt : std::optional{zero_vector};
-                const Id varying = DefineOutput(*this, F32[4], invocations, {}, initializer);
+                const Id varying = DefineOutput(*this, F32[4], invocations, {},
+                                                std::optional{zero_vector});
                 Decorate(varying, spv::Decoration::Location,
                          runtime_info.clip_distance_locations[i]);
                 output_clip_distance_varyings[i] = varying;
@@ -2256,10 +2257,8 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
                                          f32_zero_value, f32_zero_value, f32_zero_value,
                                          f32_zero_value, f32_zero_value};
             const Id type{TypeArray(F32[1], Const(used))};
-            const std::optional<Id> initializer =
-                stage == Stage::TessellationControl
-                    ? std::nullopt
-                    : std::optional{ConstantComposite(type, std::span(zero).first(used))};
+            const std::optional<Id> initializer{
+                ConstantComposite(type, std::span(zero).first(used))};
             clip_distances =
                 DefineOutput(*this, type, invocations, spv::BuiltIn::ClipDistance, initializer);
         }

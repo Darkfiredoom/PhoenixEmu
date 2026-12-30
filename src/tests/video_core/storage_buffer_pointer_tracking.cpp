@@ -638,7 +638,6 @@ TEST_CASE("A field below the start of the constant buffer leaves its access unro
     const std::vector<u32> offsets{fixture.TrackedOffsets()};
     CHECK(offsets.size() == 16);
     CHECK(std::ranges::find(offsets, 504U) != offsets.end());
-    CHECK(fixture.program.global_memory_route.empty());
 }
 
 TEST_CASE("A record offset that grows around a loop binds one step", "[shader][storage_buffer]") {

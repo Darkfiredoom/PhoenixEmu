@@ -112,6 +112,8 @@ struct StorageInfo {
     bool tables_seen{};
     size_t table_budget{};
     size_t table_used{};
+    /// Storage buffers AddNVNStorageBuffers can still add, which the table entries leave room for.
+    size_t nvn_reserve{};
     /// The storage buffers the pass without table entries bound; bound again, they take nothing
     /// from table_budget, which they were left out of.
     StorageBufferSet counted;
@@ -1114,6 +1116,43 @@ std::optional<std::pair<u32, u32>> DynamicPointerSlots(const IR::Value& offset) 
         return std::nullopt;
     }
     return std::pair{base, *stride};
+}
+
+/// The most storage buffers AddNVNStorageBuffers can add to a program that keeps a global access:
+/// it binds the NVN descriptors in bank 0 that the program may read (see CheckCBufNVN) and that
+/// aren't bound already.
+size_t NvnStorageBufferReserve(const IR::Program& program, const StorageBufferSet& bound = {}) {
+    static constexpr size_t num_buffers{16};
+    static constexpr u32 descriptors_begin{0x110};
+    static constexpr u32 descriptors_end{0x610};
+    flat_set<u32> descriptors;
+    for (const IR::Block* const block : program.post_order_blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            switch (inst.GetOpcode()) {
+            case IR::Opcode::GetCbufU8:
+            case IR::Opcode::GetCbufS8:
+            case IR::Opcode::GetCbufU16:
+            case IR::Opcode::GetCbufS16:
+            case IR::Opcode::GetCbufU32:
+            case IR::Opcode::GetCbufF32:
+            case IR::Opcode::GetCbufU32x2:
+                break;
+            default:
+                continue;
+            }
+            const IR::Value index{inst.Arg(0)};
+            const IR::Value offset{inst.Arg(1)};
+            if (!index.IsImmediate() || (index.U32() == 0 && !offset.IsImmediate())) {
+                return num_buffers;
+            }
+            if (index.U32() == 0 && offset.U32() >= descriptors_begin &&
+                offset.U32() < descriptors_end &&
+                !bound.contains(StorageBufferAddr{.index = 0, .offset = offset.U32() & ~0xfU})) {
+                descriptors.insert(offset.U32() / 0x10);
+            }
+        }
+    }
+    return (std::min)(descriptors.size(), num_buffers);
 }
 
 /// Slots of a pointer array read at a dynamic offset, following phis and selects of the offset.
@@ -2166,6 +2205,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
     StorageInfo info;
     // Without 64-bit integers the backend cannot route global accesses among bound buffers.
     info.bind_competing_loaded = host_info.support_int64;
+    info.nvn_reserve = NvnStorageBufferReserve(program);
     info.iterator_words = CollectIteratorWords(program);
     info.atomic_pointers = CollectAtomicPointers(program);
     const auto collect = [&] {
@@ -2181,13 +2221,16 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         }
     };
     collect();
-    if (info.field_slots_seen && info.set.size() > max_ssbos) {
-        // Not enough bindings for the pointers read at a field of a phi or select: leave them out.
+    if (info.field_slots_seen &&
+        info.set.size() + NvnStorageBufferReserve(program, info.set) > max_ssbos) {
+        // Not enough bindings for the pointers read at a field of a phi or select, with those
+        // AddNVNStorageBuffers can still add: leave them out.
         StorageInfo without_fields;
         without_fields.iterator_words = std::move(info.iterator_words);
         without_fields.atomic_pointers = std::move(info.atomic_pointers);
         without_fields.bind_competing_loaded = info.bind_competing_loaded;
         without_fields.bind_field_slots = false;
+        without_fields.nvn_reserve = info.nvn_reserve;
         info = std::move(without_fields);
         collect();
     }
@@ -2199,6 +2242,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         paired.atomic_pointers = std::move(info.atomic_pointers);
         paired.bind_competing_loaded = false;
         paired.bind_field_slots = info.bind_field_slots;
+        paired.nvn_reserve = info.nvn_reserve;
         info = std::move(paired);
         collect();
     }
@@ -2211,6 +2255,13 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         with_tables.bind_field_slots = info.bind_field_slots;
         with_tables.tables_enabled = true;
         with_tables.table_budget = max_ssbos - info.set.size();
+        with_tables.nvn_reserve = info.nvn_reserve;
+        if (info.field_slots_seen && info.bind_field_slots) {
+            // The field slots took bindings that AddNVNStorageBuffers may have been left before.
+            with_tables.table_budget -=
+                (std::min)(with_tables.table_budget, NvnStorageBufferReserve(program, info.set));
+            with_tables.nvn_reserve = 0;
+        }
         with_tables.counted = info.set;
         std::swap(info, with_tables);
         collect();

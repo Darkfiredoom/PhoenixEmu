@@ -254,7 +254,7 @@ TEST_CASE("Textures that share the word of their sampler keep their own format",
         CAPTURE(i);
         const auto& descriptor = shader.Descriptor(*samples[i]);
         REQUIRE(descriptor.cbuf_offset == 0x10);
-        REQUIRE(descriptor.secondary_cbuf_offset == (i < 2 ? 0x20 : 0x24));
+        REQUIRE(descriptor.secondary_cbuf_offset == (i < 2 ? 0x20U : 0x24U));
         const bool integer{(i < 2) == integer_first};
         CHECK((samples[i]->Flags<IR::TextureInstInfo>().is_integer != 0) == integer);
         CHECK(descriptor.is_integer == integer);
@@ -2041,7 +2041,7 @@ TEST_CASE("A pointer word is no storage image handle", "[video_core][texture_han
     const Shader::Info& info{shader.program.info};
     const size_t descriptors{info.image_descriptors.size() + info.image_buffer_descriptors.size()};
     CHECK(info.binds_unmapped_pointer_word == !direct);
-    CHECK(descriptors == (direct ? 1 : 0));
+    CHECK(descriptors == (direct ? 1U : 0U));
     if (direct) {
         const Opcode kept{opcode == Opcode::BindlessImageWrite  ? Opcode::ImageWrite
                           : opcode == Opcode::BindlessImageRead ? Opcode::ImageRead
@@ -2074,7 +2074,7 @@ TEST_CASE("A pointer word is no texel buffer handle", "[video_core][texture_hand
 
     const Shader::Info& info{shader.program.info};
     CHECK(info.binds_unmapped_pointer_word == !direct);
-    CHECK(info.texture_buffer_descriptors.size() == (direct ? 1 : 0));
+    CHECK(info.texture_buffer_descriptors.size() == (direct ? 1U : 0U));
     CHECK(info.texture_descriptors.empty());
     if (direct) {
         CHECK(fetch.GetOpcode() == Opcode::ImageFetch);

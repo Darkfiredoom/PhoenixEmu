@@ -208,36 +208,6 @@ WorkgroupVariables CountWorkgroupVariables(const std::vector<u32>& code) {
     return result;
 }
 
-struct WorkgroupVariables {
-    std::size_t block{};
-    std::size_t plain{};
-};
-
-/// How many Workgroup variables point to a struct decorated with Block, and how many do not
-WorkgroupVariables CountWorkgroupVariables(const std::vector<u32>& code) {
-    const std::vector<Instruction> instructions{Instructions(code)};
-    std::unordered_set<u32> blocks;
-    std::unordered_map<u32, u32> workgroup_pointees;
-    for (const Instruction& inst : instructions) {
-        if (inst.op == spv::Op::OpDecorate &&
-            inst.operands[1] == static_cast<u32>(spv::Decoration::Block)) {
-            blocks.insert(inst.operands[0]);
-        } else if (inst.op == spv::Op::OpTypePointer &&
-                   inst.operands[1] == static_cast<u32>(spv::StorageClass::Workgroup)) {
-            workgroup_pointees.emplace(inst.operands[0], inst.operands[2]);
-        }
-    }
-    WorkgroupVariables result;
-    for (const Instruction& inst : instructions) {
-        if (inst.op == spv::Op::OpVariable &&
-            inst.operands[2] == static_cast<u32>(spv::StorageClass::Workgroup)) {
-            ++(blocks.contains(workgroup_pointees.at(inst.operands[0])) ? result.block
-                                                                        : result.plain);
-        }
-    }
-    return result;
-}
-
 void RequireNoMeshShading(const std::vector<u32>& code) {
     REQUIRE(Model(code) == spv::ExecutionModel::GLCompute);
     REQUIRE_FALSE(HasCapability(code, spv::Capability::MeshShadingEXT));

@@ -513,8 +513,12 @@ private:
                 }
                 break;
             case Flow::EndClass::Return: {
+                // The entry function was not called: there is nowhere to return to.
+                if (!return_label) {
+                    throw NotImplementedException("A return outside a called function");
+                }
                 Statement* const always_cond{pool.Create(Identity{}, block.cond, &root_stmt)};
-                auto goto_stmt{pool.Create(Goto{}, always_cond, return_label.value(), &root_stmt)};
+                auto goto_stmt{pool.Create(Goto{}, always_cond, *return_label, &root_stmt)};
                 gotos.push_back(root.insert(ip, *goto_stmt));
                 break;
             }

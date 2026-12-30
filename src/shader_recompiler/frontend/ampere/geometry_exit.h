@@ -28,7 +28,7 @@ inline constexpr u32 GeometryExitSetupInstructions = 5;
 template <typename Code>
 GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
     constexpr u32 ModeMask = 0xc00001ffU;
-    constexpr size_t Setup = GeometryExitSetupInstructions;
+    constexpr size_t SetupCount = GeometryExitSetupInstructions;
     GeometryExitEnvelope result;
     const auto fail = [&](size_t index, std::string_view reason) {
         result.exits.clear();
@@ -64,14 +64,14 @@ GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
     };
 
     const size_t count = code.size();
-    if (count < Setup + 4) return fail(count, "native exit envelope truncated");
+    if (count < SetupCount + 4) return fail(count, "native exit envelope truncated");
     const u32 target = code[1].words[1];
     if (!is(0, 0x734e, 0, 0) || !is(1, 0x37802, target, 0xf00) || !is(2, 0x7210, 3, 0x07f1e0ff) ||
         !(is(3, 0x01017210, 0xff, 0x007fe4ff) || is(3, 0xff017224, 0xff, 0x000e0401)) ||
         !is(4, 0x7357, 0, 0))
         return fail(0, "native exit handler installation");
     const size_t handler = target / 16;
-    if (target % 16 || handler <= Setup + 1 || handler + 3 != count)
+    if (target % 16 || handler <= SetupCount + 1 || handler + 3 != count)
         return fail(1, "native exit handler location");
     if (!is(handler, 0x00ff7324, 0xff, 0) || !is(handler + 1, 0x7957, 0, 0) ||
         !is(handler + 2, 0x794d, 0, 0x03800000))
@@ -79,7 +79,7 @@ GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
     if (!(is_exit(handler - 1) && bits(handler - 1, 12, 4) == 7) && !is_return(handler - 1))
         return fail(handler - 1, "native exit handler reached by fallthrough");
 
-    for (size_t index = Setup; index < handler; ++index) {
+    for (size_t index = SetupCount; index < handler; ++index) {
         const u32 opcode = bits(index, 0, 12), family = opcode & 0x1ff;
         if (family == 0x14e || (family >= 0x154 && family <= 0x157))
             return fail(index, "native exit handler state access in body");
@@ -106,13 +106,13 @@ GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
         const s64 relative = opcode == 0x945 ? s64{static_cast<s32>(words[1])}
                                              : static_cast<s64>(raw << 14) >> 14;
         const s64 destination = static_cast<s64>(index) * 16 + 16 + relative;
-        if (destination % 16 || destination < static_cast<s64>(Setup * 16) ||
+        if (destination % 16 || destination < static_cast<s64>(SetupCount * 16) ||
             destination >= static_cast<s64>(handler * 16))
             return fail(index, "native branch leaves exit envelope body");
     }
 
     u32 live_registers = 0b1011, live_predicates = 0b1;
-    for (size_t index = Setup; live_registers || live_predicates; ++index) {
+    for (size_t index = SetupCount; live_registers || live_predicates; ++index) {
         const u32 opcode = bits(index, 0, 12), family = opcode & 0x1ff;
         const u32 form = (opcode >> 9) & 7, guard = bits(index, 12, 4);
         u32 reads = 0, read_predicates = 0, writes = 0, write_predicates = 0;

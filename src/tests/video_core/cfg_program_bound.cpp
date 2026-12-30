@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <optional>
 #include <sstream>
@@ -186,12 +188,19 @@ public:
 
 /// The same program as a disk cache record replays it.
 VideoCommon::FileEnvironment Recorded(const HeldProgram& program) {
-    std::ostringstream out{std::ios::binary};
-    program.Serialize(out, 0);
-    const std::string bytes = out.str();
-    std::istringstream in{bytes, std::ios::binary};
+    const std::filesystem::path path{std::filesystem::temp_directory_path() /
+                                     "pheo23_cfg_program_bound.bin"};
+    {
+        std::ofstream out{path, std::ios::binary};
+        program.Serialize(out, 0);
+    }
     VideoCommon::FileEnvironment file;
-    file.Deserialize(in, static_cast<std::streamoff>(bytes.size()));
+    std::ifstream in{path, std::ios::binary | std::ios::ate};
+    const std::streampos end{in.tellg()};
+    in.seekg(0);
+    file.Deserialize(in, end);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
     return file;
 }
 

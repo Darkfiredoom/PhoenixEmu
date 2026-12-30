@@ -435,6 +435,7 @@ struct System::Impl {
         constexpr size_t StartRoom = size_t{256} << 20;
         const auto& buffer = device_memory->buffer;
         if (!buffer.HasCommitRoom((std::min<size_t>)(StartRoom, buffer.BackingSize() - buffer.CommittedBytes()))) {
+            NoteMemoryFailure();
             return SystemResultStatus::ErrorMemoryAllocation;
         }
 

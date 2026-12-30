@@ -1834,6 +1834,7 @@ bool HostMemory::CommitBacking(size_t physical_offset, size_t length) {
             commits_left_for_test = NoCommitLimit;
         }
         g_refused_commits.fetch_add(1, std::memory_order_relaxed);
+        MemoryNumbers::NoteRefusedGuest(length);
         return false;
     }
     if (commits_left_for_test != NoCommitLimit) {
@@ -1915,6 +1916,7 @@ size_t HostMemory::UncommittedBytes(size_t physical_offset, size_t length) const
 bool HostMemory::HasCommitRoom(size_t bytes) const {
     if (commit_room_for_test != NoCommitLimit && bytes > commit_room_for_test) {
         g_refused_commits.fetch_add(1, std::memory_order_relaxed);
+        MemoryNumbers::NoteRefusedGuest(bytes);
         return false;
     }
 #ifdef _WIN32
@@ -1937,6 +1939,7 @@ bool HostMemory::HasCommitRoom(size_t bytes) const {
                  "MiB of guest memory committed. Close other programs or make the page file larger",
                  bytes >> 20, *room >> 20, CommittedBytes() >> 20);
     g_refused_commits.fetch_add(1, std::memory_order_relaxed);
+    MemoryNumbers::NoteRefusedGuest(bytes);
     return false;
 #else
     return true;

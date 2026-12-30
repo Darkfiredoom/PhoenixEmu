@@ -69,6 +69,9 @@ struct GPU::Impl {
 
     ~Impl() {
         NotifyShutdown();
+        // Not in NotifyShutdown: guest threads still run then and may hold the cache locks an
+        // unmap takes, and services queue more commands until they close.
+        gpu_thread.DropQueuedCommands();
         // Rasterizer teardown flushes commands and invalidates the bound engine's dirty flags.
         // Keep channels, their scheduler references, and the graphics context alive until then.
         renderer.reset();
@@ -321,9 +324,31 @@ struct GPU::Impl {
     }
 
     [[nodiscard]] u64 GetTicks() const {
-        return ReadGpuTimestamp(system.CoreTiming(), g_nx2_ampere.load(std::memory_order_relaxed),
-                                Settings::values.gpu_clock.GetValue(),
+        const bool nx2 = g_nx2_ampere.load(std::memory_order_relaxed);
+        const auto kind = nx2 ? TitleTimestamps() : AmpereTimestamps::Ticks;
+        const auto clock = Settings::values.gpu_clock.GetValue();
+        if (kind == AmpereTimestamps::Durations) {
+            return ReadGpuDurationTimestamp(system.CoreTiming(), clock);
+        }
+        return ReadGpuTimestamp(system.CoreTiming(), kind != AmpereTimestamps::Ticks, clock,
                                 ampere_anchor.load(std::memory_order_relaxed));
+    }
+
+    /// The running title's timestamps (AmpereTimestampsFor). Known once the application process
+    /// exists; until then (program id 0) calibrated nanoseconds are used.
+    [[nodiscard]] AmpereTimestamps TitleTimestamps() const {
+        auto known = title_timestamps.load(std::memory_order_relaxed);
+        if (known == AmpereTimestamps::Unknown) {
+            const u64 program_id = system.GetApplicationProcessProgramID();
+            if (program_id == 0) {
+                return AmpereTimestamps::Calibrated;
+            }
+            const auto found = AmpereTimestampsFor(program_id);
+            if (title_timestamps.compare_exchange_strong(known, found, std::memory_order_relaxed)) {
+                known = found;
+            }
+        }
+        return known;
     }
 
     void RendererFrameEndNotify() {
@@ -643,6 +668,7 @@ struct GPU::Impl {
     std::list<std::function<void()>> sync_requests;
     std::atomic<u64> current_sync_fence{};
     std::atomic<AmpereAnchor> ampere_anchor{};
+    mutable std::atomic<AmpereTimestamps> title_timestamps{AmpereTimestamps::Unknown};
     u64 last_sync_fence{}; ///< The last request's fence (written under the mutex)
     std::atomic<u64> requested_sync_fence{}; ///< last_sync_fence, for TickWork without the mutex
 

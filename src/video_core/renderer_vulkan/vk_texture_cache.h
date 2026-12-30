@@ -249,7 +249,9 @@ public:
 
     void ReinterpretImage(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies);
 
-    [[nodiscard]] ByteAddressedShadow CreateByteAddressedShadow(const ImageView& view);
+    /// Nothing when the device has no memory for the R32 image.
+    [[nodiscard]] std::optional<ByteAddressedShadow> CreateByteAddressedShadow(
+        const ImageView& view);
 
     void RetireByteAddressedShadow(const ByteAddressedShadow& shadow);
 
@@ -856,6 +858,8 @@ private:
     VkImageAspectFlags aspect_mask = 0;
     VkFormat host_format = VK_FORMAT_UNDEFINED;
     bool initialized = false;
+    /// Whether scaled_image was given its layout for BlitScaleHelper.
+    bool scaled_has_layout = false;
 
     std::optional<Framebuffer> scale_framebuffer;
     std::optional<Framebuffer> normal_framebuffer;

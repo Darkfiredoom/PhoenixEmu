@@ -572,7 +572,7 @@ private:
     /// cause: the line that needs the render pass ended (TEST EDEN_NX2_GPU_COST's site of it).
     void EndRenderPass(std::source_location cause = std::source_location::current());
 
-    void AcquireNewChunk();
+    std::unique_ptr<CommandChunk> AcquireNewChunk();
 
     const Device& device;
     StateTracker& state_tracker;

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -639,6 +640,19 @@ u32 CalculateConvertedSizeBytes(const ImageInfo& info) noexcept {
     }
     return NumBlocksPerLayer(info, TILE_SIZE) * info.resources.layers *
            ConvertedBytesPerBlock(info.format);
+}
+
+bool ConvertedSizeFits(const ImageInfo& info) noexcept {
+    if (info.type == ImageType::Buffer || IsPixelFormatASTC(info.format)) {
+        return true;
+    }
+    u64 texels = 0;
+    for (s32 level = 0; level < info.resources.levels; ++level) {
+        const Extent3D size = AdjustMipSize(info.size, level);
+        texels += u64{size.width} * size.height * size.depth;
+    }
+    return texels * info.resources.layers * ConvertedBytesPerBlock(info.format) <=
+           (std::numeric_limits<u32>::max)();
 }
 
 u32 CalculateLayerStride(const ImageInfo& info) noexcept {
@@ -1764,6 +1778,19 @@ bool IsSubresource(const ImageInfo& candidate, const ImageBase& image, GPUVAddr 
                    RelaxedOptions options, bool broken_views, bool native_bgr) {
     return FindSubresource(candidate, image, candidate_addr, options, broken_views, native_bgr)
         .has_value();
+}
+
+RelaxedOptions AliasOptions(const ImageInfo& lhs, const ImageInfo& rhs) noexcept {
+    constexpr auto options = RelaxedOptions::Size | RelaxedOptions::Format;
+    // Games resolve a multisampled target themselves through a texture of its samples, which holds
+    // every sample of its pixels.
+    const auto [samples_x, samples_y] = SamplesLog2((std::max)(lhs.num_samples, rhs.num_samples));
+    const Extent3D& texture_size = lhs.num_samples == 1 ? lhs.size : rhs.size;
+    const bool shares_samples =
+        (lhs.num_samples == 1) != (rhs.num_samples == 1) && lhs.type == ImageType::e2D &&
+        lhs.format == rhs.format && GetFormatType(lhs.format) == SurfaceType::ColorTexture &&
+        texture_size.width % (1u << samples_x) == 0 && texture_size.height % (1u << samples_y) == 0;
+    return shares_samples ? options | RelaxedOptions::Samples : options;
 }
 
 bool IsSubCopy(const ImageInfo& candidate, const ImageBase& image, GPUVAddr candidate_addr) {

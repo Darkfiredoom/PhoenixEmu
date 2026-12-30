@@ -44,6 +44,9 @@ public:
 
     void EndHostConditionalRendering();
 
+    /// Whether host conditional rendering is recording: predicates never apply to a load operation.
+    [[nodiscard]] bool IsHostConditionalRenderingSet() const;
+
     void PauseHostConditionalRendering();
 
     void ResumeHostConditionalRendering();

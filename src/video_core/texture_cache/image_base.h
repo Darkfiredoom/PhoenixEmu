@@ -166,6 +166,8 @@ struct ImageBase {
 
     /// Set through SetModificationTick.
     u64 modification_tick = 0;
+    /// The global modification tick when the image last loaded contents from the CPU.
+    u64 load_tick = 0;
     /// At least the newest modification_tick among aliased_images (raised when an alias's tick is
     /// set or an alias is added): SynchronizeAliases has nothing to do while it is not newer.
     u64 newest_alias_tick = 0;

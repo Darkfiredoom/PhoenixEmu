@@ -14,6 +14,24 @@ inline constexpr u32 ClearDepthSlot = Tegra::Engines::Maxwell3D::Regs::NumRender
 /// A target not known by slot: it is identified by its address alone.
 inline constexpr u32 ClearAnySlot = ~0U;
 
+/// What decides whether a clear can wait to be the load operation of the next render pass.
+struct ClearDeferral {
+    bool covers_render_area{};
+    bool covers_all_layers{};
+    /// It writes every channel or aspect it asks for.
+    bool writes_all{};
+    bool in_render_pass{};
+    /// Host conditional rendering decides on the GPU whether the clear runs.
+    bool conditional{};
+};
+
+/// Vulkan predicates draws, dispatches and vkCmdClearAttachments, never a load operation: a
+/// conditional clear has to be recorded inside the pass, or it runs with its condition false too.
+[[nodiscard]] constexpr bool CanDeferClear(const ClearDeferral& clear) {
+    return clear.covers_render_area && clear.covers_all_layers && clear.writes_all &&
+           !clear.in_render_pass && !clear.conditional;
+}
+
 /// Whether the clear set up in `regs`, writing `layer_count` layers, writes the first layer of
 /// what is bound: clear_surface.layer 0 and at least one layer.
 [[nodiscard]] inline bool ClearWritesFirstLayer(const Tegra::Engines::Maxwell3D::Regs& regs,

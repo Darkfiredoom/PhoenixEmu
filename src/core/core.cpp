@@ -913,6 +913,13 @@ const VideoCore::RendererBase& System::Renderer() const {
     return impl->gpu_core->Renderer();
 }
 
+const VideoCore::RendererDeviceInfo* System::GetRendererDeviceInfo() const {
+    if (!IsPoweredOn()) {
+        return nullptr;
+    }
+    return &impl->gpu_core->Renderer().GetDeviceInfo();
+}
+
 Kernel::KernelCore& System::Kernel() {
     return impl->kernel;
 }

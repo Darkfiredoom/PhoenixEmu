@@ -372,6 +372,15 @@ TEST_CASE("Refused shaders are listed with their hash, stage and reason", "[core
     REQUIRE_FALSE(full["complete"].get<bool>());
 }
 
+TEST_CASE("The GPU device info is not read before the system is powered on",
+          "[core][nx2_report]") {
+    const ScopedSystemTestContext context;
+    Core::System system;
+    system.Initialize();
+    REQUIRE_FALSE(system.IsPoweredOn());
+    REQUIRE(system.GetRendererDeviceInfo() == nullptr);
+}
+
 TEST_CASE("A bug report works with no game running", "[core][nx2_report]") {
     const ScopedSystemTestContext context;
     const Tests::TempDir directory{"phoenix-bug-report"};

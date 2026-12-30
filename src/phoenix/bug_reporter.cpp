@@ -374,11 +374,10 @@ void BugReporter::SetGame(u64 program_id, std::string title, std::string version
     facts.gpu = std::move(gpu);
     facts.gpu_driver.clear();
     facts.gpu_api.clear();
-    if (system.IsPoweredOn()) {
-        const auto& device = system.Renderer().GetDeviceInfo();
-        facts.gpu = device.model;
-        facts.gpu_driver = device.driver;
-        facts.gpu_api = device.api_version;
+    if (const auto* device = system.GetRendererDeviceInfo()) {
+        facts.gpu = device->model;
+        facts.gpu_driver = device->driver;
+        facts.gpu_api = device->api_version;
     }
     if (automatic) {
         Common::CrashRecord::SetContext(BugReports::SessionContext(facts));

@@ -2076,12 +2076,14 @@ bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
                                      }),
                       device_runs.end());
     // Before any clear: finding a run's buffer can delete another run's.
-    do {
-        channel_state->has_deleted_buffers = false;
-        for (const auto& [device_address, run_size] : device_runs) {
-            (void)FindBuffer(device_address, static_cast<u32>(run_size), false);
-        }
-    } while (channel_state->has_deleted_buffers);
+    if (channel_state != nullptr) {
+        do {
+            channel_state->has_deleted_buffers = false;
+            for (const auto& [device_address, run_size] : device_runs) {
+                (void)FindBuffer(device_address, static_cast<u32>(run_size), false);
+            }
+        } while (channel_state->has_deleted_buffers);
+    }
     for (const auto& [device_address, run_size] : device_runs) {
         // The caller writes the cleared words to guest memory after this: earlier reads' downloads
         // land first, so a reader of these bytes never finds neither there.

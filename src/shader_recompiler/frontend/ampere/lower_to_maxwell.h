@@ -2680,7 +2680,7 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 copy(251, source_a + 1);
                 copy(252, source_b);
                 emit(0xdc00000000000000ULL | predicate | 246 | (u64{250} << 8) | (u64{252} << 20) |
-                     (u64{2} << 28) | (u64{mask} << 31) | (u64{descriptor_offset} << 36) |
+                     (u64{2} << 28) | (u64{mask} << 31) | (u64{insn.Bits(40, 14)} << 36) |
                      (u64{insn.Bits(90, 1)} << 49) | (u64{1} << 50) | (u64{7} << 51));
                 const u32 components = static_cast<u32>(std::popcount(mask));
                 for (u32 i = 0; i < components; ++i)

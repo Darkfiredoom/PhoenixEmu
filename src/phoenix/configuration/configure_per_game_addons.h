@@ -49,7 +49,7 @@ public:
     void SetTitleId(u64 id);
 
 public slots:
-    void InstallMods(const QStringList& mods);
+    void InstallMods(const QStringList& mods, const QString& name = {});
     void InstallModPath(const QString& path, const QString& fallbackName = {});
 
     void InstallModFolder();

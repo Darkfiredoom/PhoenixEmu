@@ -277,12 +277,13 @@ void ConfigurePerGameAddons::SetTitleId(u64 id) {
     this->title_id = id;
 }
 
-void ConfigurePerGameAddons::InstallMods(const QStringList& mods) {
+void ConfigurePerGameAddons::InstallMods(const QStringList& mods, const QString& name) {
     QStringList failed;
     for (const auto& mod : mods) {
         const std::filesystem::path path{mod.toStdU16String()};
-        if (FrontendCommon::InstallMod(path, title_id, true) == FrontendCommon::Failed) {
-            failed << QFileInfo(mod).baseName();
+        if (FrontendCommon::InstallMod(path, title_id, name.toStdString()) ==
+            FrontendCommon::Failed) {
+            failed << (name.isEmpty() ? QFileInfo(mod).baseName() : name);
         }
     }
 
@@ -304,14 +305,16 @@ void ConfigurePerGameAddons::InstallMods(const QStringList& mods) {
 }
 
 void ConfigurePerGameAddons::InstallModPath(const QString& path, const QString& fallbackName) {
-    const auto mods = QtCommon::Mod::GetModFolders(path, fallbackName);
+    QString name;
+    const auto mods = QtCommon::Mod::GetModFolders(path, fallbackName, name);
 
     if (mods.size() > 1) {
         ModSelectDialog* dialog = new ModSelectDialog(mods, this);
-        connect(dialog, &ModSelectDialog::modsSelected, this, &ConfigurePerGameAddons::InstallMods);
+        connect(dialog, &ModSelectDialog::modsSelected, this,
+                [this](const QStringList& selected) { InstallMods(selected); });
         dialog->show();
     } else if (!mods.empty()) {
-        InstallMods(mods);
+        InstallMods(mods, name);
     }
 }
 
@@ -373,8 +376,25 @@ void ConfigurePerGameAddons::AddonDeleteRequested(QList<QModelIndex> selected) {
     if (choice == QtCommon::Frontend::StandardButton::No)
         return;
 
+    QStringList failed;
     for (const QModelIndex& index : filtered) {
-        std::filesystem::remove_all(index.data(PATCH_LOCATION).toString().toStdString());
+        std::error_code ec;
+        std::filesystem::remove_all(index.data(PATCH_LOCATION).toString().toStdString(), ec);
+        if (ec)
+            failed << index.data().toString();
+    }
+
+    if (!failed.empty()) {
+        QtCommon::Frontend::Warning(
+            tr("Some add-ons could not be deleted"),
+            tr("Failed to delete the following add-ons:\n%1\n\nCheck that no other program is "
+               "using them and try again.")
+                .arg(failed.join(QStringLiteral("\n"))));
+        item_model->removeRows(0, item_model->rowCount());
+        list_items.clear();
+        LoadConfiguration();
+        UISettings::values.is_game_list_reload_pending.exchange(true);
+        return;
     }
 
     QtCommon::Frontend::Information(tr("Successfully deleted"),

@@ -34,6 +34,7 @@ add_executable(tests
     common/crash_record.cpp
     frontend_common/automatic_report.cpp
     frontend_common/bug_report_upload.cpp
+    frontend_common/mod_manager.cpp
     core/nx2_present_pacer.cpp
     common/display_hdr.cpp
     common/dkb_cpu_trace.cpp
@@ -239,6 +240,7 @@ add_executable(tests
     video_core/shader_attributes.cpp
     video_core/indirect_reset.cpp
     input_common/calibration_configuration_job.cpp
+    input_common/keyboard_bound_key.cpp
 )
 
 create_target_directory_groups(tests)

@@ -393,6 +393,20 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
                         emulated_controller->SetButtonParam(button_id, {});
                         button_map[button_id]->setText(tr("[not set]"));
                     });
+                    // Escape cancels a mapping, so it can't be chosen by pressing it.
+                    const Common::ParamPackage escape{
+                        InputCommon::GenerateKeyboardParam(Qt::Key_Escape)};
+                    if (IsInputAcceptable(escape)) {
+                        context_menu.addAction(tr("Set to Escape"), [&] {
+                            const auto old_param = emulated_controller->GetButtonParam(button_id);
+                            Common::ParamPackage new_param = escape;
+                            if (old_param.Has("alt")) {
+                                new_param.Set("alt", old_param.Get("alt", ""));
+                            }
+                            emulated_controller->SetButtonParam(button_id, new_param);
+                            UpdateUI();
+                        });
+                    }
                     if (param.Has("code") || param.Has("button") || param.Has("hat")) {
                         context_menu.addAction(tr("Invert button"), [&] {
                             const bool invert_value = !param.Get("inverted", false);
@@ -1566,13 +1580,16 @@ void ConfigureInputPlayer::keyPressEvent(QKeyEvent* event) {
         return;
     }
     event->ignore();
+    if (event->key() == Qt::Key_Escape) {
+        SetPollingResult({}, true);
+        event->accept();
+        return;
+    }
     if (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab) {
         // Accepted so that the dialog doesn't move the focus instead.
         event->accept();
     }
-    if (event->key() != Qt::Key_Escape) {
-        input_subsystem->GetKeyboard()->PressKey(event->key());
-    }
+    input_subsystem->GetKeyboard()->PressKey(event->key());
 }
 
 bool ConfigureInputPlayer::focusNextPrevChild(bool next) {

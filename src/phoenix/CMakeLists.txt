@@ -193,6 +193,7 @@ add_executable(phoenix
     game/search_field.h game/search_field.cpp
 
     hotkeys.cpp
+    file_open_queue.h
     hotkeys.h
     install_dialog.cpp
     install_dialog.h
@@ -309,6 +310,8 @@ add_executable(phoenix
 
     render/performance_overlay.h render/performance_overlay.cpp
     render/quick_menu_overlay.h render/quick_menu_overlay.cpp
+    render/screenshot.h render/screenshot.cpp
+    render/screenshot_feedback.cpp
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
     save_sync_dialog.h save_sync_dialog.cpp
     shader_recipe_dialog.h shader_recipe_dialog.cpp

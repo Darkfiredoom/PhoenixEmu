@@ -9,6 +9,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -70,6 +71,7 @@ struct RendererSettings {
     std::atomic<bool> screenshot_requested{false};
     void* screenshot_bits{};
     std::function<void(bool)> screenshot_complete_callback;
+    std::function<void()> screenshot_failed_callback;
     Layout::FramebufferLayout screenshot_framebuffer_layout;
     Service::Nvnflinger::LayerStackId screenshot_layer_stack{Service::Nvnflinger::LayerStackId::Default};
 };
@@ -162,11 +164,15 @@ public:
     /// Returns true if a screenshot is being processed
     bool IsScreenshotPending() const;
 
-    /// Request a screenshot of the next frame.
-    void RequestScreenshot(void* data, std::function<void(bool)> callback,
+    /// Returns false if another request already owns the next frame.
+    bool RequestScreenshot(void* data, std::function<void(bool)> callback,
                            const Layout::FramebufferLayout& layout,
                            Service::Nvnflinger::LayerStackId layer_stack =
-                               Service::Nvnflinger::LayerStackId::Default);
+                               Service::Nvnflinger::LayerStackId::Default,
+                           std::function<void()> on_failure = {});
+
+    /// Asks the renderer for a GPU busy-time sample of a coming frame, for bug reports.
+    virtual void RequestGpuBusySample() {}
 
 protected:
     Core::Frontend::EmuWindow& render_window; ///< Reference to the render window handle.
@@ -178,6 +184,7 @@ protected:
     RendererDeviceInfo device_info;
 
 private:
+    std::mutex screenshot_request_mutex;
     /// Updates the framebuffer layout of the contained render window handle.
     void UpdateCurrentFramebufferLayout();
 };

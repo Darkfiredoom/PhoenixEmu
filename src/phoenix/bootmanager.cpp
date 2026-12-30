@@ -35,6 +35,7 @@
 #include <QLayout>
 #include <QList>
 #include <QMessageBox>
+#include <QPromise>
 #include <QScreen>
 #include <QSize>
 #include <QStringLiteral>
@@ -65,6 +66,7 @@
 #include "video_core/renderer_base.h"
 #include "phoenix/bootmanager.h"
 #include "phoenix/main_window.h"
+#include "phoenix/render/screenshot.h"
 
 #include "qt_common/render/context.h"
 #include "qt_common/render/emu_thread.h"
@@ -695,6 +697,13 @@ void GRenderWindow::OnCameraCapture(int requestId, const QImage& img) {
 }
 
 bool GRenderWindow::event(QEvent* event) {
+    if (event->type() == QEvent::ShortcutOverride &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
+        input_subsystem->GetKeyboard()->IsKeyBound(Qt::Key_Escape)) {
+        // The Exit Fullscreen hotkey would take the key before the game gets it.
+        event->accept();
+        return true;
+    }
     if (event->type() == QEvent::TouchBegin) {
         TouchBeginEvent(static_cast<QTouchEvent*>(event));
         return true;
@@ -805,17 +814,22 @@ void GRenderWindow::ReleaseRenderTarget() {
     main_context.reset();
 }
 
-void GRenderWindow::CaptureScreenshot(const QString& screenshot_path) {
+QFuture<QString> GRenderWindow::CaptureScreenshot(const QString& screenshot_path) {
+    auto result = std::make_shared<QPromise<QString>>();
+    result->start();
+    const auto finish = [result](const QString& error) {
+        result->addResult(error);
+        result->finish();
+    };
     if (!QtCommon::system || !QtCommon::system->IsPoweredOn()) {
-        return;
+        finish(tr("No game is running."));
+        return result->future();
+    }
+    if (Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Null) {
+        finish(tr("Rendering is turned off."));
+        return result->future();
     }
     auto& renderer = QtCommon::system->Renderer();
-
-    if (renderer.IsScreenshotPending()) {
-        LOG_WARNING(Render,
-                    "A screenshot is already requested or in progress, ignoring the request");
-        return;
-    }
 
     const Layout::FramebufferLayout layout{[]() {
         u32 height = UISettings::values.screenshot_height.GetValue();
@@ -829,23 +843,30 @@ void GRenderWindow::CaptureScreenshot(const QString& screenshot_path) {
         return Layout::DefaultFrameLayout(width, height);
     }()};
 
-    screenshot_image = QImage(QSize(layout.width, layout.height), QImage::Format_RGB32);
-    renderer.RequestScreenshot(
-        screenshot_image.bits(),
-        [=, this](bool invert_y) {
-            const std::string std_screenshot_path = screenshot_path.toStdString();
+    auto buffer = std::make_shared<QImage>(QSize(layout.width, layout.height), QImage::Format_RGB32);
+    if (buffer->isNull()) {
+        finish(tr("Not enough memory for this screenshot size."));
+        return result->future();
+    }
+    const bool requested = renderer.RequestScreenshot(
+        buffer->bits(),
+        [buffer, screenshot_path, finish](bool invert_y) {
+            auto image = std::move(*buffer);
+            if (invert_y) {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
-            if (screenshot_image.flipped(invert_y ? Qt::Vertical : (Qt::Orientations)0)
-                    .save(screenshot_path)) {
+                image.flip(Qt::Vertical);
 #else
-            if (screenshot_image.mirrored(false, invert_y).save(screenshot_path)) {
+                image.mirror(false, true);
 #endif
-                LOG_INFO(Frontend, "Screenshot saved to \"{}\"", std_screenshot_path);
-            } else {
-                LOG_ERROR(Frontend, "Failed to save screenshot to \"{}\"", std_screenshot_path);
             }
+            finish(Screenshot::Save(screenshot_path, image));
         },
-        layout);
+        layout, Service::Nvnflinger::LayerStackId::Default,
+        [finish] { finish(tr("Could not capture the frame. Try a smaller screenshot size.")); });
+    if (!requested) {
+        finish(tr("Another screenshot is in progress."));
+    }
+    return result->future();
 }
 
 bool GRenderWindow::IsLoadingComplete() const {

@@ -23,6 +23,7 @@
 #include "common/settings_enums.h"
 #include "frontend_common/settings_generator.h"
 #include "render/performance_overlay.h"
+#include "render/screenshot.h"
 #include "render/quick_menu_overlay.h"
 #ifdef HAS_RESHADE
 #include "configuration/configure_post_processing.h"
@@ -504,6 +505,12 @@ inline static bool isDarkMode() {
 }
 #endif // _WIN32
 
+
+static BugReporter::Answer AutomaticReportsAnswer() {
+    return {.on = UISettings::values.automatic_reports.GetValue(),
+            .knows_numbers = UISettings::values.automatic_reports_numbers_told.GetValue()};
+}
+
 MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
       input_subsystem{std::make_shared<InputCommon::InputSubsystem>()}, user_data_migrator{this} {
@@ -708,10 +715,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     InitializeRecentFileMenuActions();
     InitializeHotkeys();
 
-    bug_reporter = std::make_unique<BugReporter>(*QtCommon::system, this,
-                                                 UISettings::values.automatic_reports.GetValue(),
+    bug_reporter = std::make_unique<BugReporter>(*QtCommon::system, this, AutomaticReportsAnswer(),
                                                  BugReports::Channel() == "nightly");
-    bug_reporter->may_show_fixed = [this] { return !emulation_running && !boot_in_progress; };
+    bug_reporter->may_show_news = [this] { return !emulation_running && !boot_in_progress; };
+    connect(bug_reporter.get(), &BugReporter::NumbersTold, this,
+            [this] { config->SaveAutomaticReportsNumbersTold(); });
 
     SetDefaultUIGeometry();
     RestoreUIState();
@@ -3238,7 +3246,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
 
     /** Exec */
     const Core::SystemResultStatus result{
-        QtCommon::system->Load(*render_window, filename.toStdString(), params)};
+        QtCommon::system->TryLoad(*render_window, filename.toStdString(), params)};
 
     if (result != Core::SystemResultStatus::Success) {
         switch (result) {
@@ -5231,7 +5239,7 @@ void MainWindow::OnStartupBugReports() {
         BugReports::CanReportAutomatically()) {
         const bool on = AutomaticReportsQuestion::Ask(this);
         config->SaveAutomaticReports(on);
-        bug_reporter->SetAutomatic(on);
+        bug_reporter->SetAutomatic(AutomaticReportsAnswer());
     }
     if (bug_reporter->CanSend()) {
         bug_reporter->ReportCrashes();
@@ -5750,7 +5758,7 @@ void MainWindow::OnConfigure() {
     connect(&configure_dialog, &ConfigureDialog::AutomaticReportsChanged, this, [this](bool on) {
         config->SaveAutomaticReports(on);
         if (bug_reporter) {
-            bug_reporter->SetAutomatic(on);
+            bug_reporter->SetAutomatic(AutomaticReportsAnswer());
         }
     });
 
@@ -5802,7 +5810,7 @@ void MainWindow::OnConfigure() {
         SetDefaultUIGeometry();
         RestoreUIState();
         if (bug_reporter) {
-            bug_reporter->SetAutomatic(UISettings::values.automatic_reports.GetValue());
+            bug_reporter->SetAutomatic(AutomaticReportsAnswer());
         }
     }
     {
@@ -7631,9 +7639,6 @@ void MainWindow::OnCaptureScreenshot() {
                            .arg(title_id, 16, 16, QLatin1Char{'0'})
                            .arg(date);
 
-    if (!Common::FS::CreateDir(screenshot_path.toStdString()))
-        return;
-
 #ifdef _WIN32
     if (UISettings::values.enable_screenshot_save_as) {
         OnPauseGame();
@@ -7645,7 +7650,31 @@ void MainWindow::OnCaptureScreenshot() {
         }
     }
 #endif
-    render_window->CaptureScreenshot(filename);
+    auto* save = new QFutureWatcher<QString>(QtCommon::emu_thread.get());
+    connect(save, &QFutureWatcher<QString>::finished, this, [this, save, filename] {
+        save->deleteLater();
+        if (save->isCanceled() || !emulation_running || shutdown_game_in_progress ||
+            QtCommon::system->IsShuttingDown()) {
+            return;
+        }
+        const QString error = save->result();
+        QWidget* area = render_window->isVisible() ? render_window : centralWidget();
+        if (error.isEmpty()) {
+            LOG_INFO(Frontend, "Screenshot saved to \"{}\"", filename.toStdString());
+            if (UISettings::values.screenshot_flash) {
+                Screenshot::Flash(area);
+            }
+            if (UISettings::values.screenshot_sound) {
+                Screenshot::PlayShutter();
+            }
+            statusBar()->showMessage(tr("Screenshot saved: %1").arg(filename), 6000);
+        } else {
+            LOG_ERROR(Frontend, "Failed to save screenshot to \"{}\": {}", filename.toStdString(),
+                      error.toStdString());
+            statusBar()->showMessage(tr("Screenshot failed: %1").arg(error), 10000);
+        }
+    });
+    save->setFuture(render_window->CaptureScreenshot(filename));
 }
 
 void MainWindow::KeepNextendoSessionAlive() {
@@ -8671,9 +8700,16 @@ bool MainWindow::DropAction(QDropEvent* event) {
         return false;
     }
 
-    const QMimeData* mime_data = event->mimeData();
-    const QString& filename = mime_data->urls().at(0).toLocalFile();
+    OpenFile(event->mimeData()->urls().at(0).toLocalFile());
+    return true;
+}
 
+bool MainWindow::CanOpenFile() const {
+    return isVisible() && !boot_in_progress && !shutdown_game_in_progress && !close_pending &&
+           !mod_store_open && QApplication::activeModalWidget() == nullptr;
+}
+
+void MainWindow::OpenFile(const QString& filename) {
     if (emulation_running && QFileInfo(filename).suffix() == QStringLiteral("bin")) {
         // Amiibo
         LoadAmiibo(filename);
@@ -8683,7 +8719,6 @@ bool MainWindow::DropAction(QDropEvent* event) {
             BootGame(filename, ApplicationAppletParameters());
         }
     }
-    return true;
 }
 
 void MainWindow::dropEvent(QDropEvent* event) {

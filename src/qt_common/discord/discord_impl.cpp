@@ -129,20 +129,27 @@ std::string DiscordImpl::GetGameString(const std::string& title) {
 
 void DiscordImpl::UpdateGameStatus(std::string_view game_url, bool has_boxart) {
     Discord_RunCallbacks();
-    // "Playing PhoenixEmu" / "The Legend of Zelda: Ocarina of Time" / "elapsed 12:34".
+    // "The Legend of Zelda: Ocarina of Time" / "Playing on PhoenixEmu" / "elapsed 12:34".
     const std::string logo = LogoAsset();
-    const std::string art = std::string{has_boxart ? game_url : logo};
     const std::string title = game_title;
     DiscordRichPresence presence{};
-    presence.largeImageKey = art.c_str();
-    presence.largeImageText = title.c_str();
-    presence.smallImageKey = logo.c_str();
-    presence.smallImageText = LogoText;
-    presence.details = title.c_str();
-    presence.state = "Playing on PhoenixEmu";
-    presence.status_display_type = DiscordStatusDisplayType_Details;
+    presence.state = title.c_str();
+    presence.details = "Playing on PhoenixEmu";
+    presence.status_display_type = DiscordStatusDisplayType_State;
     presence.startTimestamp = game_start;
-    Discord_UpdatePresence(&presence);
+    if (has_boxart && !game_url.empty()) {
+        // The game's cover is the large image, the PhoenixEmu logo the badge.
+        const std::string art{game_url};
+        presence.largeImageKey = art.c_str();
+        presence.largeImageText = title.c_str();
+        presence.smallImageKey = logo.c_str();
+        presence.smallImageText = LogoText;
+        Discord_UpdatePresence(&presence);
+    } else {
+        presence.largeImageKey = logo.c_str();
+        presence.largeImageText = LogoText;
+        Discord_UpdatePresence(&presence);
+    }
 }
 
 void DiscordImpl::Update() {
@@ -202,12 +209,9 @@ void DiscordImpl::Update() {
     const std::string logo = LogoAsset();
     DiscordRichPresence presence{};
     presence.largeImageKey = logo.c_str();
-    presence.largeImageText = LogoText;
-    presence.smallImageKey = logo.c_str();
-    presence.smallImageText = LogoText;
-    presence.details = "PhoenixEmu";
-    presence.state = "Picking a game";
-    presence.status_display_type = DiscordStatusDisplayType_Details;
+    presence.largeImageText = "PhoenixEmu is an emulator for the Nintendo Switch";
+    presence.details = "Currently not in game | PhoenixEmu";
+    presence.status_display_type = DiscordStatusDisplayType_State;
     presence.startTimestamp = Now();
     Discord_UpdatePresence(&presence);
 }

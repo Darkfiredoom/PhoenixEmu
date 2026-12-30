@@ -66,7 +66,10 @@ AutomaticReportsQuestion::AutomaticReportsQuestion(QWidget* window) : QDialog(wi
            "\u2022 what went wrong and where in PhoenixEmu's code\n"
            "\u2022 the game and version\n"
            "\u2022 the PhoenixEmu settings that affect games, if you changed them\n"
-           "\u2022 your processor, memory size, graphics card, driver and system type\n\n"
+           "\u2022 your processor, memory size, graphics card, driver and system type\n"
+           "\u2022 how much PC and graphics memory was used and left, and how much more was "
+           "refused\n"
+           "\u2022 if graphics can't start: the error's name and the number of graphics cards\n\n"
            "Never included: your name, PC user name, file paths, screenshots, save files or "
            "accounts. We don't store your IP address."));
     root->addWidget(facts);

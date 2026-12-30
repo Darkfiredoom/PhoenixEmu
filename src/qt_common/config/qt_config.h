@@ -25,6 +25,7 @@ public:
 
     /// Turns automatic bug reports on or off and records that the player was asked.
     void SaveAutomaticReports(bool on);
+    void SaveAutomaticReportsNumbersTold();
 
     void ReadQtControlPlayerValues(std::size_t player_index);
     void SaveQtControlPlayerValues(std::size_t player_index);

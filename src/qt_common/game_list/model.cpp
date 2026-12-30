@@ -95,7 +95,8 @@ void GameListModel::AddEntry(const QList<QStandardItem*>& entry_items, GameListD
     }
 }
 
-void GameListModel::DonePopulating(const QStringList& watch_list) {
+void GameListModel::DonePopulating(const QStringList& watch_list,
+                                   const QStringList& missing_paths) {
     emit ShowList(!IsEmpty());
 
     if (!m_flat) {
@@ -108,6 +109,13 @@ void GameListModel::DonePopulating(const QStringList& watch_list) {
     }
 
     emit PopulatingCompleted(watch_list);
+    // A folder that was missing when it was scanned can be made before its parent watch is added.
+    for (const auto& path : missing_paths) {
+        if (QDir(path).exists()) {
+            Repopulate();
+            break;
+        }
+    }
 }
 
 bool GameListModel::IsEmpty() const {

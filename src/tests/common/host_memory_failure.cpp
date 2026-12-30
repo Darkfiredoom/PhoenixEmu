@@ -8,6 +8,7 @@
 #endif
 
 #include "common/host_memory.h"
+#include "common/memory_numbers.h"
 #include "tests/common/host_memory_test_access.h"
 
 namespace {
@@ -28,6 +29,7 @@ void CheckMemoryState(void* address, DWORD expected) {
 
 TEST_CASE("Host memory allocation failure permits a successful retry", "[host_memory_failure]") {
     Common::HostMemoryTestAccess allocations;
+    Common::MemoryNumbers::ForgetRefused();
     {
         Common::HostMemory memory{0x10000, 0x400000};
         CHECK(memory.BackingBasePointer() == nullptr);
@@ -35,6 +37,10 @@ TEST_CASE("Host memory allocation failure permits a successful retry", "[host_me
         CHECK(allocations.FastmemAttempts() == FastmemAttemptsPerAllocation);
         CHECK(allocations.FallbackAttempts() == 1);
     }
+    const auto refusal = Common::MemoryNumbers::LastRefusal();
+    REQUIRE(refusal);
+    CHECK(refusal->refused_pc == u64{0x10000});
+    CHECK_FALSE(refusal->refused_graphics);
 
     allocations.AllowFallback();
     {

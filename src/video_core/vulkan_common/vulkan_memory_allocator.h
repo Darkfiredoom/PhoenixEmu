@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/memory_numbers.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/vulkan_common/vma.h"
@@ -182,10 +183,17 @@ void NoteImageFreed(VmaAllocator allocator, VmaAllocation allocation) noexcept;
          */
         MemoryCommit Commit(const VkMemoryRequirements &requirements, MemoryUsage usage);
 
+        /// What an error about a refused request says of it. Reads the graphics memory again first.
+        [[nodiscard]] Common::MemoryNumbers::Refused RefusedRequest(VkResult result, u64 bytes,
+                                                                    MemoryUsage usage) const;
+
         /// Commits memory required by the buffer and binds it (for buffers created outside VMA).
         MemoryCommit Commit(const vk::Buffer &buffer, MemoryUsage usage);
 
     private:
+        /// vk::Check for the result of a request for memory.
+        void CheckRefused(VkResult result, u64 bytes, MemoryUsage usage) const;
+
         static bool IsAutoUsage(VmaMemoryUsage u) noexcept {
             switch (u) {
                 case VMA_MEMORY_USAGE_AUTO:

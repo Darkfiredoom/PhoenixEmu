@@ -593,10 +593,34 @@ struct Memory::Impl {
             if (!cached) {
                 perm |= Common::MemoryPermission::Write;
             }
-            host_buffer->Protect(vaddr, size, perm);
-            if constexpr (CollectStats) {
-                ++host_call_count;
+            // Only pages whose cached state changes need a host protection request. A repeated
+            // cache or uncache of an already settled region is a no-op for the host.
+            const u64 page_begin = vaddr >> PHOENIX_PAGEBITS;
+            const u64 page_end = ((vaddr + size - 1) >> PHOENIX_PAGEBITS) + 1;
+            const auto protect_run = [&](u64 begin, u64 end) {
+                if (end > begin) {
+                    host_buffer->Protect(begin << PHOENIX_PAGEBITS,
+                                         (end - begin) << PHOENIX_PAGEBITS, perm);
+                    if constexpr (CollectStats) {
+                        ++host_call_count;
+                    }
+                }
+            };
+            u64 run_begin = page_end;
+            for (u64 page = page_begin; page != page_end; ++page) {
+                const auto type = current_page_table->entries[page].Type();
+                const bool changes = cached ? type != Common::PageType::RasterizerCachedMemory
+                                            : type == Common::PageType::RasterizerCachedMemory;
+                if (changes) {
+                    if (run_begin == page_end) {
+                        run_begin = page;
+                    }
+                } else if (run_begin != page_end) {
+                    protect_run(run_begin, page);
+                    run_begin = page_end;
+                }
             }
+            protect_run(run_begin, page_end);
             if (cached && perm != Common::MemoryPermission{}) {
                 ProtectArmedPages<CollectStats>(vaddr, size, host_call_count);
             }

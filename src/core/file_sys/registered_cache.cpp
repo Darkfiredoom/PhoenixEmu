@@ -107,7 +107,8 @@ static std::string GetCNMTName(TitleType type, u64 title_id) {
     return fmt::format("{}_{:016x}.cnmt", TITLE_TYPE_NAMES[index], title_id);
 }
 
-static std::shared_ptr<NSP> OpenContainerAsNsp(const VirtualFile& file, Loader::FileType type) {
+static std::shared_ptr<NSP> OpenContainerAsNspForProvider(const VirtualFile& file,
+                                                           Loader::FileType type) {
     if (!file) {
         return nullptr;
     }
@@ -1295,7 +1296,7 @@ void ManualContentProvider::AddEntryWithVersion(TitleType title_type, ContentRec
 
 bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_content,
                                                     std::optional<u64> base_program_id) {
-    const auto nsp = OpenContainerAsNsp(file, Loader::FileType::Unknown);
+    const auto nsp = OpenContainerAsNspForProvider(file, Loader::FileType::Unknown);
     if (!nsp) {
         return false;
     }
@@ -1468,7 +1469,7 @@ void ExternalContentProvider::ScanDirectory(const VirtualDir& dir) {
 }
 
 void ExternalContentProvider::ProcessNSP(const VirtualFile& file) {
-    const auto nsp = OpenContainerAsNsp(file, Loader::FileType::NSP);
+    const auto nsp = OpenContainerAsNspForProvider(file, Loader::FileType::NSP);
     if (!nsp) {
         return;
     }
@@ -1484,7 +1485,7 @@ void ExternalContentProvider::ProcessNSP(const VirtualFile& file) {
 }
 
 void ExternalContentProvider::ProcessXCI(const VirtualFile& file) {
-    const auto nsp = OpenContainerAsNsp(file, Loader::FileType::XCI);
+    const auto nsp = OpenContainerAsNspForProvider(file, Loader::FileType::XCI);
     if (!nsp) {
         return;
     }

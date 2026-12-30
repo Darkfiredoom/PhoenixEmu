@@ -46,6 +46,9 @@ class FakeEmulator:
             return {"result": {"width": 1280, "height": 720, "png_base64": PNG}}
         if method == "capture_frame":
             return {"result": {"directory": self.capture_dir, "entries_total": 1}}
+        if method == "capture_bundle":
+            return {"result": {"path": "/logs/bug-reports/lichii-bug.zip", "bytes": 1000,
+                               "dropped": []}}
         if method == "read_memory":
             return {"result": {"address": request["params"]["address"], "hex": "0000803f"}}
         if method == "read_gpu_memory":

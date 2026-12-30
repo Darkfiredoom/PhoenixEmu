@@ -5214,8 +5214,9 @@ void MainWindow::UpdateBugReportGame(u64 program_id) {
             }
         }
     }
-    const auto& device = QtCommon::system->Renderer().GetDeviceInfo();
-    bug_reporter->SetGame(program_id, std::move(title), std::move(version), device.model);
+    const auto* device = QtCommon::system->GetRendererDeviceInfo();
+    bug_reporter->SetGame(program_id, std::move(title), std::move(version),
+                          device ? device->model : std::string{});
 }
 
 void MainWindow::OnStartupBugReports() {

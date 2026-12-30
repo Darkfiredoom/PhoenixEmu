@@ -806,6 +806,9 @@ void GRenderWindow::ReleaseRenderTarget() {
 }
 
 void GRenderWindow::CaptureScreenshot(const QString& screenshot_path) {
+    if (!QtCommon::system || !QtCommon::system->IsPoweredOn()) {
+        return;
+    }
     auto& renderer = QtCommon::system->Renderer();
 
     if (renderer.IsScreenshotPending()) {

@@ -98,6 +98,7 @@ class Host1x;
 
 namespace VideoCore {
 class RendererBase;
+struct RendererDeviceInfo;
 } // namespace VideoCore
 
 namespace AudioCore {
@@ -283,6 +284,9 @@ public:
 
     /// Gets an immutable reference to the renderer.
     [[nodiscard]] const VideoCore::RendererBase& Renderer() const;
+
+    /// The renderer's device info, or null before the GPU exists (the system is not powered on).
+    [[nodiscard]] const VideoCore::RendererDeviceInfo* GetRendererDeviceInfo() const;
 
     /// Gets a mutable reference to the audio interface
     [[nodiscard]] AudioCore::AudioCore& AudioCore();

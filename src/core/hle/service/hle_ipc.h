@@ -33,16 +33,20 @@ class Memory;
 }
 
 namespace IPC {
+struct RequestParser;
 struct ResponseBuilder;
 }
 
 namespace Service {
 class ServiceFrameworkBase;
 class ServerManager;
+template <typename Self>
+class ServiceFramework;
 } // namespace Service
 
 namespace Kernel {
 class KAutoObject;
+class KClientSession;
 class KernelCore;
 class KHandleTable;
 class KProcess;
@@ -78,6 +82,11 @@ public:
      */
     virtual Result HandleSyncRequest(Kernel::KServerSession& session,
                                      HLERequestContext& context) = 0;
+
+    /// Tells the handler's class. Null for a class without a tag, which no command can take.
+    [[nodiscard]] virtual const void* GetTypeTag() const noexcept {
+        return nullptr;
+    }
 
 protected:
     Kernel::KernelCore& kernel;
@@ -135,16 +144,21 @@ public:
             std::scoped_lock lk{domain_mutex};
             if (index < domain_handlers.size()) {
                 closed = std::move(domain_handlers[index]);
-            } else {
-                ASSERT_MSG(false, "Unexpected handler index {}", index);
             }
+        }
+        if (!closed) {
+            LOG_DEBUG(IPC, "No object at index {} to close", index);
         }
     }
 
+    /// The handler of the object whose id is one more than the index. Empty for an object that was
+    /// closed, and for an id that no object has: the guest chooses it.
     SessionRequestHandlerWeakPtr DomainHandler(std::size_t index) const {
         std::scoped_lock lk{domain_mutex};
-        ASSERT_MSG(index < domain_handlers.size(), "Unexpected handler index {}", index);
-        return domain_handlers.at(index);
+        if (index >= domain_handlers.size()) {
+            return {};
+        }
+        return domain_handlers[index];
     }
 
     /// Returns the new handler's object id.
@@ -157,8 +171,6 @@ public:
     void SetSessionHandler(SessionRequestHandlerPtr&& handler) {
         session_handler = std::move(handler);
     }
-
-    bool HasSessionRequestHandler(const HLERequestContext& context) const;
 
     Result HandleDomainSyncRequest(Kernel::KServerSession* server_session,
                                    HLERequestContext& context);
@@ -180,6 +192,9 @@ public:
     }
 
 private:
+    /// Answers a request to an object that the domain doesn't have, or with an unknown command.
+    void RefuseDomainRequest(HLERequestContext& context, Result error);
+
     bool convert_to_domain{};
     std::atomic<bool> is_domain{};
     bool is_initialized_for_sm{};
@@ -192,6 +207,11 @@ private:
     Kernel::KernelCore& kernel;
     Service::ServerManager& server_manager;
 };
+
+/// Creates a session served by `manager`. The caller owns the reference to its client end. Fails
+/// with the kernel's error when no session is left.
+Result CreateSession(Kernel::KClientSession** out_client, Kernel::KernelCore& kernel,
+                     ServerManager& server_manager, std::shared_ptr<SessionRequestManager> manager);
 
 /**
  * Class containing information about an in-flight IPC request being handled by an HLE service
@@ -222,7 +242,9 @@ public:
         return server_session;
     }
 
-    /// Populates this context with data from the requesting process/thread.
+    /// Populates this context with data from the requesting process/thread. Fails for a message
+    /// larger than the command buffer, and for one whose headers or command id go past its end.
+    /// There is nothing to handle then.
     Result PopulateFromIncomingCommandBuffer(u32_le* src_cmdbuf);
 
     /// Writes data from this context back to the requesting process/thread.
@@ -377,9 +399,24 @@ public:
         outgoing_domain_objects.emplace_back(std::move(object));
     }
 
+    /// The object that the guest passes, or null if there is none or it is of another type.
     template <typename T>
-    std::shared_ptr<T> GetDomainHandler(std::size_t index) const {
-        return std::static_pointer_cast<T>(GetManager()->DomainHandler(index).lock());
+    std::shared_ptr<T> GetDomainHandler(std::size_t index) {
+        // Without a framework of its own, T has the tag of the class that it derives from, and so
+        // do the other classes derived from that one.
+        static_assert(std::is_base_of_v<ServiceFramework<T>, T>,
+                      "T must derive from ServiceFramework<T>: its tag is another class's");
+        auto handler = GetManager()->DomainHandler(index).lock();
+        if (handler && handler->GetTypeTag() != T::TypeTag()) {
+            has_mistyped_object = true;
+            return nullptr;
+        }
+        return std::static_pointer_cast<T>(std::move(handler));
+    }
+
+    /// True once an object of another type was passed.
+    [[nodiscard]] bool HasMistypedObject() const {
+        return has_mistyped_object;
     }
 
     void SetSessionRequestManager(std::weak_ptr<SessionRequestManager> manager_) {
@@ -416,10 +453,17 @@ public:
         is_deferred = is_deferred_;
     }
 
+    /// Whether the handler read past the end of the request.
+    bool IsOverrun() const {
+        return request_overrun;
+    }
+
 private:
+    friend struct IPC::RequestParser;
     friend struct IPC::ResponseBuilder;
 
-    void ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming);
+    Result ParseCommandBuffer(bool incoming);
+    void RefuseRequest();
 
     std::array<u32, IPC::COMMAND_BUFFER_LENGTH> cmd_buf;
     Kernel::KServerSession* server_session{};
@@ -453,8 +497,12 @@ private:
     u32 write_size{};
     u32 data_payload_offset{};
     u32 handles_offset{};
+    bool out_of_sessions{};
     u32 domain_offset{};
     bool is_deferred = false;
+    /// The handler read past the end of the request. It got zeros, and the reply is an error.
+    bool request_overrun = false;
+    bool has_mistyped_object = false;
 };
 
 } // namespace Service

@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>
+#include "common/fs/file.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/logging.h"
@@ -70,6 +71,68 @@ void Config::Initialize(const std::optional<std::string> config_path) {
     void(FS::CreateParentDir(config_loc));
     SetUpIni();
     Reload();
+}
+
+namespace {
+
+// Access one value without loading or saving the rest of the game's settings.
+class GameNetworkBlockLoader final : public Config {
+public:
+    explicit GameNetworkBlockLoader(const std::string& config_name)
+        : Config{ConfigType::PerGameConfig} {
+        config_loc = FS::PathToUTF8String(FS::GetEdenPath(FS::EdenPath::ConfigDir) / "custom" /
+                                          FS::ToU8String(config_name + ".ini"));
+    }
+
+    void LoadNetworkBlock() {
+        auto& block = Settings::values.block_game_network;
+        block.SetGlobal(true);
+        const auto contents = FS::ReadStringFromFile(config_loc, FS::FileType::BinaryFile);
+        if (contents.empty()) {
+            return;
+        }
+        config = std::make_unique<CSimpleIniA>();
+        config->SetUnicode(true);
+        if (config->LoadData(contents) < 0) {
+            LOG_ERROR(Config, "Could not read the game config {}", config_loc);
+            return;
+        }
+        BeginGroup(Settings::TranslateCategory(Settings::Category::Services));
+        ReadSettingGeneric(&block);
+        EndGroup();
+    }
+
+private:
+    void ReloadAllValues() override {}
+    void SaveAllValues() override {}
+    void ReadHidbusValues() override {}
+    void ReadDebugControlValues() override {}
+    void ReadPathValues() override {}
+    void ReadShortcutValues() override {}
+    void ReadUIValues() override {}
+    void ReadUIGamelistValues() override {}
+    void ReadUILayoutValues() override {}
+    void ReadMultiplayerValues() override {}
+    void SaveHidbusValues() override {}
+    void SaveDebugControlValues() override {}
+    void SavePathValues() override {}
+    void SaveShortcutValues() override {}
+    void SaveUIValues() override {}
+    void SaveUIGamelistValues() override {}
+    void SaveUILayoutValues() override {}
+    void SaveMultiplayerValues() override {}
+    std::vector<Settings::BasicSetting*>& FindRelevantList(Settings::Category category) override {
+        return Settings::values.linkage.by_category[category];
+    }
+};
+
+} // namespace
+
+void Config::LoadGameNetworkBlock(u64 title_id, const std::string& filepath) {
+    const std::filesystem::path path{FS::ToU8String(filepath)};
+    const auto name = title_id == 0 ? FS::PathToUTF8String(path.filename())
+                                    : fmt::format("{:016X}", title_id);
+    GameNetworkBlockLoader{name}.LoadNetworkBlock();
 }
 
 bool Config::WriteToIni() const {

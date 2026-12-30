@@ -18,6 +18,7 @@
 
 #include "common/bit_field.h"
 #include "common/common_types.h"
+#include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/nvdata.h"
 
@@ -28,6 +29,11 @@ class Host1x;
 } // namespace Host1x
 
 } // namespace Tegra
+
+namespace Kernel {
+class KernelCore;
+class KProcess;
+} // namespace Kernel
 
 namespace Service::Nvidia::NvCore {
 
@@ -50,6 +56,8 @@ public:
         u64 orig_size;    //!< Original unaligned size of the memory this handle refers to
 
         s32 dupes{1};          //!< How many guest references there are to this handle
+        ::Common::unordered_map<size_t, s32>
+            session_dupes{};   //!< How many of `dupes` each session (by id) holds
         s32 internal_dupes{0}; //!< How many emulator-internal references there are to this handle
 
         using Id = u32;
@@ -75,25 +83,35 @@ public:
 
         u8 kind{};        //!< Used for memory compression
         bool allocated{}; //!< If the handle has been allocated with `Alloc`
-        bool in_heap{};
-        NvCore::SessionId session_id{};
+
+        Kernel::KScopedAutoObject<Kernel::KProcess> owner; //!< Whose memory it is, kept alive
+        bool device_shared{}; //!< The memory is locked for the device in `owner`'s page table
+
+        // What maps the handle, taken from the session that allocates it. Another session can
+        // import the handle and pin it after that one is closed and its id reused.
+        std::shared_ptr<const Core::Asid> registration{}; //!< Null until `Alloc`
+        std::weak_ptr<HeapMapper> session_heap{}; //!< The session's preallocated area, if it has one
+        std::shared_ptr<HeapMapper> heap{}; //!< Set while mapped through `session_heap`
 
         DAddr d_address{}; //!< The memory location in the device's AS that this handle corresponds
                            //!< to, this can also be in the nvdrv tmem
 
-        Handle(u64 size, Id id);
+        Handle(Kernel::KernelCore& kernel, u64 size, Id id);
+        ~Handle();
 
         /**
          * @brief Sets up the handle with the given memory config, can allocate memory from the tmem
          * if a 0 address is passed
          */
         [[nodiscard]] NvResult Alloc(Flags pFlags, u32 pAlign, u8 pKind, u64 pAddress,
-                                     NvCore::SessionId pSessionId);
+                                     const NvCore::Session& session);
 
         /**
          * @brief Increases the dupe counter of the handle for the given session
+         * @param holder The guest session that takes the reference, if any
          */
-        [[nodiscard]] NvResult Duplicate(bool internal_session);
+        [[nodiscard]] NvResult Duplicate(bool internal_session,
+                                         std::optional<NvCore::SessionId> holder = std::nullopt);
 
         /**
          * @brief Obtains a pointer to the handle's memory and marks the handle it as having been
@@ -134,9 +152,10 @@ public:
      * @brief Maps a handle into the SMMU address space
      * @note This operation is refcounted, the number of calls to this must eventually match the
      * number of calls to `UnpinHandle`
-     * @return The SMMU virtual address that the handle has been mapped to
+     * @return The SMMU virtual address that the handle has been mapped to, or 0 if it could not be
+     * pinned: it then takes no `UnpinHandle`
      */
-    DAddr PinHandle(Handle::Id handle, bool low_area_pin);
+    [[nodiscard]] DAddr PinHandle(Handle::Id handle, bool low_area_pin);
 
     /**
      * @brief When this has been called an equal number of times to `PinHandle` for the supplied
@@ -151,14 +170,16 @@ public:
 
     /**
      * @brief Tries to free a handle and remove a single dupe
-     * @note If a handle has no dupes left and has no other users a FreeInfo struct will be returned
-     * describing the prior state of the handle
+     * @param holder The guest session that gives its reference back, if any
+     * @note Returns the prior state of the handle, if it exists and the holder has a reference.
      */
-    std::optional<FreeInfo> FreeHandle(Handle::Id handle, bool internal_session);
+    std::optional<FreeInfo> FreeHandle(Handle::Id handle, bool internal_session,
+                                       std::optional<NvCore::SessionId> holder = std::nullopt);
 
     /**
-     * @brief Unmaps the session's handles and drops every guest reference to them
-     * @return The handles released: each may be the last owner of its process, so the caller
+     * @brief Drops the guest references a closing session still holds, to its own handles and to
+     * imported ones, and unmaps the handles nothing else refers to
+     * @return The handles it held references to: each may be the last owner of its process, so the caller
      * destroys them once it is done with the session.
      */
     [[nodiscard]] std::vector<std::shared_ptr<Handle>> UnmapAllHandles(

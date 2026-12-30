@@ -36,6 +36,7 @@
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
+#include "core/nx2_protect_stats.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_wait_stats.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -560,7 +561,21 @@ struct Memory::Impl {
         if (auto* stats = ProtectStats::Get()) {
             stats->Note(vaddr, size, cached);
         }
+        u64 host_call_count{};
+        if (Core::Nx2ProtectStats::Enabled()) [[unlikely]] {
+            RasterizerMarkRegionCachedImpl<true>(vaddr, size, cached, host_call_count);
+            const u64 pages =
+                ((vaddr + size - 1) >> PHOENIX_PAGEBITS) - (vaddr >> PHOENIX_PAGEBITS) + 1;
+            Core::Nx2ProtectStats::RecordCall(
+                Core::Nx2ProtectStats::CurrentRole(&system.Kernel()), cached, pages,
+                host_call_count);
+        } else {
+            RasterizerMarkRegionCachedImpl<false>(vaddr, size, cached, host_call_count);
+        }
+    }
 
+    template <bool CollectStats>
+    void RasterizerMarkRegionCachedImpl(u64 vaddr, u64 size, bool cached, u64& host_call_count) {
         if (current_page_table->fastmem_arena) {
             Common::MemoryPermission perm{};
             // EDEN_NX2_NO_REACTIVE=1 drops the read traps on Switch 2 programs. Opt-in: without
@@ -579,8 +594,11 @@ struct Memory::Impl {
                 perm |= Common::MemoryPermission::Write;
             }
             host_buffer->Protect(vaddr, size, perm);
+            if constexpr (CollectStats) {
+                ++host_call_count;
+            }
             if (cached && perm != Common::MemoryPermission{}) {
-                ProtectArmedPages(vaddr, size);
+                ProtectArmedPages<CollectStats>(vaddr, size, host_call_count);
             }
         }
 
@@ -704,7 +722,8 @@ struct Memory::Impl {
     }
 
     /// Takes read permission away again from armed pages that were just cached again.
-    void ProtectArmedPages(u64 vaddr, u64 size) {
+    template <bool CollectStats = false>
+    void ProtectArmedPages(u64 vaddr, u64 size, u64& host_call_count) {
         if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
             return;
         }
@@ -713,6 +732,9 @@ struct Memory::Impl {
         for (auto it = armed_read_traps.lower_bound(vaddr >> PHOENIX_PAGEBITS);
              it != armed_read_traps.end() && *it < page_end; ++it) {
             host_buffer->Protect(*it << PHOENIX_PAGEBITS, PHOENIX_PAGESIZE, Common::MemoryPermission{});
+            if constexpr (CollectStats) {
+                ++host_call_count;
+            }
         }
     }
 

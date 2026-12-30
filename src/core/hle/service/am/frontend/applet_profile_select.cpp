@@ -43,12 +43,12 @@ void ProfileSelect::Initialize() {
     switch (profile_select_version) {
     case ProfileSelectAppletVersion::Version1:
         ASSERT(user_config.size() == sizeof(UiSettingsV1));
-        config_old = ReadUiSettings<UiSettingsV1>(user_config);
+        ReadArgument(config_old, user_config);
         break;
     case ProfileSelectAppletVersion::Version2:
     case ProfileSelectAppletVersion::Version3:
         ASSERT(user_config.size() == sizeof(UiSettings));
-        config = ReadUiSettings<UiSettings>(user_config);
+        ReadArgument(config, user_config);
         break;
     default:
         UNIMPLEMENTED_MSG("Unknown profile_select_version = {}", profile_select_version);

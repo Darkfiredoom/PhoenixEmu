@@ -119,7 +119,12 @@ NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> i
             return WrapFixed(this, &nvhost_as_gpu::GetVARegions1, input, output);
         case 0x9: {
             const auto result = WrapFixed(this, &nvhost_as_gpu::AllocAsEx, input, output);
-            if (result == NvResult::Success && g_nx2_driver) {
+            // Only for Switch 2 processes. A Switch 1 library applet over the game maps its own
+            // memory; hearing of the game's, it recorded every range at a device address of its
+            // own, where presentation then looked for the game's images (black after the applet).
+            const auto* const session = container.GetSession(nx2_session);
+            if (result == NvResult::Success && g_nx2_driver &&
+                (session->process == nullptr || session->process->IsSwitch2())) {
                 Nx2GpuMemoryRegistry::Get().AddListener(
                     this,
                     [this](u64 gpu_address, u64 cpu_address, u64 size) {
@@ -136,7 +141,7 @@ NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> i
                     [this](u64 gpu_address, u64 cpu_address, u64 size) {
                         Nx2SparseTile(gpu_address, cpu_address, size);
                     },
-                    container.GetSession(nx2_session)->asid.id);
+                    session->asid.id);
             }
             return result;
         }
@@ -236,6 +241,7 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
     // nx2:gpu locks that the GPU thread takes under that lock (sparse blocks backed on write).
     // A reused range is checked there too, before the GMMU map, against the pages the CPU range
     // has now (Nx2RefreshBacking).
+    // Queued work owns the address space: the game can close it before the GPU thread gets there.
     auto process = fresh ? nullptr
                          : std::make_shared<Kernel::KScopedAutoObject<Kernel::KProcess>>(
                                system.Kernel(), session->process);
@@ -637,6 +643,9 @@ NvResult nvhost_as_gpu::Remap(std::span<IoctlRemapEntry> entries) {
             }
 
             DAddr base = nvmap.PinHandle(entry.handle, false);
+            if (base == 0) {
+                return NvResult::BadValue;
+            }
             DAddr device_address{static_cast<DAddr>(
                 base + (static_cast<u64>(entry.handle_offset_big_pages) << vm.big_page_size_bits))};
 
@@ -684,7 +693,11 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         return NvResult::BadValue;
     }
 
-    DAddr device_address = DAddr(nvmap.PinHandle(params.handle, false) + params.buffer_offset);
+    const DAddr base = nvmap.PinHandle(params.handle, false);
+    if (base == 0) {
+        return NvResult::BadValue;
+    }
+    DAddr device_address = DAddr(base + params.buffer_offset);
     u64 size{params.mapping_size ? params.mapping_size : handle->orig_size};
 
     bool big_page{[&]() {

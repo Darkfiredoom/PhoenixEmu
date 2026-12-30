@@ -17,6 +17,11 @@ namespace Network {
 enum class Domain : u8 {
     Unspecified, ///< Represents 0, used in getaddrinfo hints
     INET,        ///< Address family for IPv4
+    INET6,       ///< Address family for IPv6
+};
+
+enum class Ipv6Option : u8 {
+    V6Only,
 };
 
 /// Socket types
@@ -154,12 +159,15 @@ enum class ShutdownHow {
 
 /// Array of IPv4 address
 using IPv4Address = std::array<u8, 4>;
+/// Array of IPv6 address
+using IPv6Address = std::array<u8, 16>;
 
 /// Cross-platform sockaddr structure
 struct SockAddrIn {
-    Domain family;
-    IPv4Address ip;
-    u16 portno;
+    Domain family{};
+    IPv4Address ip{};
+    u16 portno{};
+    IPv6Address ip6{};
 };
 
 constexpr u32 FLAG_MSG_PEEK = 0x2;

@@ -108,6 +108,22 @@ public:
 
     virtual std::pair<bool, Errno> GetNoDelay() = 0;
 
+    virtual Errno SetIpv6Option(Ipv6Option, s32) {
+        return Errno::INVAL;
+    }
+
+    virtual std::pair<s32, Errno> GetIpv6Option(Ipv6Option) {
+        return {0, Errno::INVAL};
+    }
+
+    virtual Errno SetReusePort(bool) {
+        return Errno::SUCCESS;
+    }
+
+    virtual std::pair<bool, Errno> GetReusePort() {
+        return {false, Errno::SUCCESS};
+    }
+
     virtual bool IsOpened() const = 0;
 
     /// Whether HandleProxyPacket would queue the packet; checked before decompressing it

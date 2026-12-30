@@ -482,19 +482,33 @@ void ProfileManager::ParseUserSaveFile() {
         return;
     }
 
-    const FS::IOFile save(save_path, FS::FileAccessMode::Read, FS::FileType::BinaryFile);
-
-    if (error || !std::filesystem::is_regular_file(status) || !save.IsOpen()) {
+    // Only a missing file is a new NAND. One that is there but can't be read (another program holds
+    // it, no permission, a disk error) still names the users whose saves are on disk, so the
+    // default user made for this session must not be written over it.
+    const auto lock = [this, &save_path] {
         user_save_file_locked = true;
         LOG_ERROR(Service_ACC,
-                  "Could not open {}: using a temporary user 'Player' this session and leaving the "
+                  "Could not read {}: using a temporary user 'Player' this session and leaving the "
                   "file as it is",
                   Common::FS::PathToUTF8String(save_path));
+    };
+    if (error || !std::filesystem::is_regular_file(status)) {
+        lock();
+        return;
+    }
+
+    const FS::IOFile save(save_path, FS::FileAccessMode::Read, FS::FileType::BinaryFile);
+    if (!save.IsOpen()) {
+        lock();
         return;
     }
 
     ProfileDataRaw data;
     if (!save.ReadObject(data)) {
+        if (save.HasError()) {
+            lock();
+            return;
+        }
         user_save_file_damaged = true;
         LOG_ERROR(Service_ACC, "profiles.dat is smaller than expected... Generating new user "
                                "'Player' with random UUID, the old file is kept as "
@@ -520,6 +534,7 @@ void ProfileManager::ParseUserSaveFile() {
                           [](const ProfileInfo& profile) { return profile.user_uuid.IsValid(); });
     user_save_file_read = user_count > 0;
     if (!user_save_file_read) {
+        // Usually a write that stopped part way (an older build wrote the file in place).
         user_save_file_damaged = true;
         LOG_ERROR(Service_ACC, "profiles.dat holds no user... Generating new user 'Player' with "
                                "random UUID, the old file is kept as profiles.dat.unreadable");
@@ -569,14 +584,21 @@ void ProfileManager::WriteUserSaveFile() {
 
     std::error_code error;
     if (user_save_file_damaged) {
-        auto unreadable = save_path;
-        unreadable += ".unreadable";
-        std::filesystem::rename(save_path, unreadable, error);
+        // A copy kept earlier is never replaced: it may name users this one lost.
+        for (int copy = 0; copy < 100; ++copy) {
+            auto unreadable = save_path;
+            unreadable += copy == 0 ? ".unreadable" : fmt::format(".unreadable-{}", copy);
+            std::filesystem::copy_file(save_path, unreadable, error);
+            if (error != std::errc::file_exists) {
+                break;
+            }
+        }
         if (error && error != std::errc::no_such_file_or_directory) {
-            LOG_WARNING(Service_ACC, "Could not keep the unreadable {}: {}", path_string,
-                        error.message());
+            LOG_ERROR(Service_ACC, "Not writing {}: could not keep a copy of the damaged file: {}",
+                      path_string, error.message());
             return;
         }
+        error.clear();
         user_save_file_damaged = false;
     }
 
@@ -585,31 +607,22 @@ void ProfileManager::WriteUserSaveFile() {
     bool written = false;
     {
         FS::IOFile save(temporary, FS::FileAccessMode::Write, FS::FileType::BinaryFile);
-        written = save.IsOpen() && save.WriteObject(raw) && save.Commit();
-        save.Close();
+        written = save.IsOpen() && save.SetSize(sizeof(ProfileDataRaw)) &&
+                  save.WriteObject(raw) && save.Commit() && save.Close();
     }
-    if (!written) {
+    if (written) {
+        std::filesystem::rename(temporary, save_path, error);
+    }
+    if (!written || error) {
         LOG_WARNING(Service_ACC, "Failed to write {}... No changes to user data made in current "
                                  "session will be saved.",
                     Common::FS::PathToUTF8String(temporary));
         std::filesystem::remove(temporary, error);
         return;
     }
-    std::filesystem::rename(temporary, save_path, error);
-    if (error) {
-        LOG_WARNING(Service_ACC, "Could not replace {}: {}", path_string, error.message());
-        std::filesystem::remove(temporary, error);
-        return;
-    }
     LOG_INFO(Service_ACC, "Wrote profiles.dat to {}", path_string);
 
     is_save_needed = false;
-}
-
-void ProfileManager::ResetUserSaveFile()
-{
-    RemoveAllProfiles();
-    ParseUserSaveFile();
 }
 
 std::vector<UUID> ProfileManager::FindExistingProfileUUIDs()

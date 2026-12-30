@@ -71,8 +71,41 @@ public:
     /// Bytes ClearBackingRegion has filled with zeros (memset) since start.
     static u64 ZeroFilledBytes() noexcept;
 
-    /// Pages the kernel hands out (cleared or not).
-    void MarkUsed(size_t physical_offset, size_t length);
+    /// Bytes Map, Unmap and Protect have covered since start.
+    static u64 MappedBytes() noexcept;
+
+    /// Pages the kernel hands out (cleared or not). On Windows the guest memory section only
+    /// reserves its pages, and this commits them: false when Windows is out of commit.
+    [[nodiscard]] bool MarkUsed(size_t physical_offset, size_t length);
+
+    /// Windows: commits the section pages behind [physical_offset, physical_offset + length), 64
+    /// KiB at a time and once each. A committed page can't be decommitted again. Elsewhere, and
+    /// when the section was committed whole (no fault handler for it), it does nothing. False
+    /// for a range that ends past the backing, and when Windows is out of commit.
+    [[nodiscard]] bool CommitBacking(size_t physical_offset, size_t length);
+
+    /// Bytes of the range that CommitBacking has yet to commit. 0 where it does nothing.
+    [[nodiscard]] size_t UncommittedBytes(size_t physical_offset, size_t length) const noexcept;
+
+    /// Whether Windows can commit this many bytes and leave some for the emulator itself. A commit
+    /// can't be undone: one refused halfway would leave the process with nothing. True elsewhere.
+    [[nodiscard]] bool HasCommitRoom(size_t bytes) const;
+
+    /// Guest memory in this process that is reserved and not committed yet (Windows).
+    [[nodiscard]] static u64 UncommittedGuestBytes() noexcept;
+
+    /// GetProcessCommitRoom without what guest memory may still commit: the room for memory that
+    /// can be given up, like cached textures.
+    [[nodiscard]] static std::optional<u64> SpareCommitRoom();
+
+    /// Times this process refused guest memory because Windows was out of commit.
+    [[nodiscard]] static u64 RefusedCommits() noexcept;
+
+    /// Bytes of this guest memory committed so far (Windows, reserved section only).
+    [[nodiscard]] u64 CommittedBytes() const noexcept;
+
+    /// Logs the host faults on reserved pages that the fault handler recorded since the last call.
+    void ReportCommitFaults();
 
     /// Pages given back to the kernel: their contents are no longer known to be zero.
     void MarkDirty(size_t physical_offset, size_t length);
@@ -80,35 +113,9 @@ public:
     /// A new kernel on this memory: everything a previous one used may hold data.
     void ForgetContents();
 
-    /// EDEN_NX2_SEC_RESERVE (Windows, on by default, =0 off): the guest memory section is created
-    /// with SEC_RESERVE instead of SEC_COMMIT, so the commit charge follows what the guest uses
-    /// instead of all of it (14 GiB) from boot. Commit commits the pages behind a range (whole
-    /// 64 KiB granules, those committed already skipped); MarkUsed (so ClearBackingRegion too)
-    /// and Map call it. A no-op without the switch.
-    void Commit(size_t physical_offset, size_t length);
-
-    /// Commits everything outside `lazy` (physical offset and length of the kernel's user pools,
-    /// whose pages are committed as they are allocated). A no-op without EDEN_NX2_SEC_RESERVE.
-    void CommitAllBut(std::span<const std::pair<size_t, size_t>> lazy);
-
-    [[nodiscard]] bool CommitsOnUse() const noexcept {
-        return commit_on_use;
-    }
-
-    /// The section's commit state, for the memory log.
-    struct CommitStats {
-        bool reserved{};        ///< EDEN_NX2_SEC_RESERVE is on
-        u64 committed_bytes{};  ///< Committed by Commit
-        u64 section_bytes{};
-        u64 net_commits{};      ///< Pages the fault handler had to commit (must stay 0)
-        u64 first_net_offset{}; ///< The first of those: backing offset, or virtual | 1 << 63
-    };
-    [[nodiscard]] static CommitStats GetCommitStats();
-
     /// Guest memory in this process that the system doesn't count as private: what is committed on
     /// Windows and in use on Linux. 0 elsewhere. Safe in a crash handler.
     [[nodiscard]] static u64 SharedGuestBytes() noexcept;
-
     /// True when no byte of backing [offset, offset + length) was ever written or was punched out
     /// since (a hole of the memfd): it reads as zeros. False when unknown (not Linux, no memfd).
     [[nodiscard]] bool IsHole(size_t offset, size_t length) const;
@@ -118,6 +125,10 @@ public:
     }
     [[nodiscard]] const u8* BackingBasePointer() const noexcept {
         return backing_base;
+    }
+
+    [[nodiscard]] size_t BackingSize() const noexcept {
+        return backing_size;
     }
 
     [[nodiscard]] u8* VirtualBasePointer() noexcept {
@@ -146,8 +157,16 @@ private:
         bool fail_fallback;
         size_t fastmem_attempts{};
         size_t fallback_attempts{};
+        bool fail_fault_handler{}; ///< Windows: as if the fault handler's registration failed
     };
     static thread_local AllocationTestControl* allocation_test_control;
+    /// Windows: the fault handler calls `pause` once it has accepted a fault, before it commits
+    /// or retries (nullptr: none). Elsewhere it does nothing.
+    static void SetFaultCommitPauseForTest(void (*pause)());
+    /// Windows: a section's release calls `entered` once it has marked its registration as being
+    /// removed, before it waits for the fault handlers holding it (nullptr: none). Elsewhere it
+    /// does nothing.
+    static void SetRemoveRangeEnteredForTest(void (*entered)());
 
     size_t backing_size{};
     size_t virtual_size{};
@@ -164,12 +183,15 @@ private:
     static constexpr size_t GranuleShift = 16; ///< 64 KiB of backing per state byte
     static constexpr u8 GranuleUsed = 1 << 0;   ///< Handed out at least once
     static constexpr u8 GranuleDirty = 1 << 1;  ///< May hold non-zero data
-    static constexpr u8 GranuleCommitted = 1 << 2; ///< EDEN_NX2_SEC_RESERVE: committed
+    static constexpr u8 GranuleCommitted = 1 << 2; ///< Windows: section pages committed
     std::unique_ptr<std::atomic<u8>[]> granules;
     size_t num_granules{};
     // Windows requires it for kernels whom lack proper support for some functions!
     bool fallback_buffer{false};
-    bool commit_on_use{false}; ///< EDEN_NX2_SEC_RESERVE (see Commit)
+    static constexpr size_t NoCommitLimit = ~size_t{0};
+    size_t commits_left_for_test{NoCommitLimit}; ///< Tests: CommitBacking calls left to succeed
+    bool refuse_one_commit_for_test{}; ///< Tests: the calls after the refused one succeed again
+    size_t commit_room_for_test{NoCommitLimit}; ///< Tests: the most HasCommitRoom allows
 };
 
 } // namespace Common

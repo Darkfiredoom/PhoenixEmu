@@ -541,6 +541,11 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     // Debugging Graphics
 
     // Network
+    INSERT(Settings, airplane_mode, tr("Airplane mode"),
+           tr("Tells games you're offline unless you're in a room"));
+    INSERT(Settings, block_game_network, tr("Block game network access"),
+           tr("Blocks internet, LAN and local wireless access the next time a game starts. "
+              "You can still join rooms in PhoenixEmu, but games can't use them."));
 
     // Web Service
 

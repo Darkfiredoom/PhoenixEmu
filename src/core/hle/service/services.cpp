@@ -101,10 +101,11 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
         {"audio",      &Audio::LoopProcess},
         {"FS",         &FileSystem::LoopProcess},
         {"ldn",        &LDN::LoopProcess},
-        {"nvservices", &Nvidia::LoopProcess},
         {"bsdsocket",  &Sockets::LoopProcess},
     })
         run_on_host_core(std::string(e.first), [&system, f = e.second] { f(system); });
+    nvservices_worker =
+        kernel.RunOnHostCoreProcess("nvservices", [&system] { Nvidia::LoopProcess(system); });
     run_on_host_core("vi", [&, token] { VI::LoopProcess(system, token); });
     // Avoid cold clones of lambdas -- succintly
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
@@ -170,6 +171,7 @@ Services::~Services() {
     service_manager->Close();
     kernel.CloseServices();
     host_threads.clear();
+    nvservices_worker = {};
 }
 
 } // namespace Service

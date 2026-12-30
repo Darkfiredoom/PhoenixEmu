@@ -2561,7 +2561,7 @@ public:
     }
 
     U32 FPSignedFixedToSingle(const U16U32U64& a, size_t fbits, FP::RoundingMode rounding) {
-        ASSERT(fbits <= (a.GetType() == Type::U16 ? 16 : (a.GetType() == Type::U32 ? 32 : 64)));
+        ASSERT(fbits <= static_cast<size_t>(a.GetType() == Type::U16 ? 16 : (a.GetType() == Type::U32 ? 32 : 64)));
 
         const IR::U8 fbits_imm = Imm8(static_cast<u8>(fbits));
         const IR::U8 rounding_imm = Imm8(static_cast<u8>(rounding));
@@ -2579,7 +2579,7 @@ public:
     }
 
     U32 FPUnsignedFixedToSingle(const U16U32U64& a, size_t fbits, FP::RoundingMode rounding) {
-        ASSERT(fbits <= (a.GetType() == Type::U16 ? 16 : (a.GetType() == Type::U32 ? 32 : 64)));
+        ASSERT(fbits <= static_cast<size_t>(a.GetType() == Type::U16 ? 16 : (a.GetType() == Type::U32 ? 32 : 64)));
 
         const IR::U8 fbits_imm = Imm8(static_cast<u8>(fbits));
         const IR::U8 rounding_imm = Imm8(static_cast<u8>(rounding));
@@ -2597,7 +2597,7 @@ public:
     }
 
     U64 FPSignedFixedToDouble(const U16U32U64& a, size_t fbits, FP::RoundingMode rounding) {
-        ASSERT(fbits <= (a.GetType() == Type::U16 ? 16 : (a.GetType() == Type::U32 ? 32 : 64)));
+        ASSERT(fbits <= static_cast<size_t>(a.GetType() == Type::U16 ? 16 : (a.GetType() == Type::U32 ? 32 : 64)));
 
         const IR::U8 fbits_imm = Imm8(static_cast<u8>(fbits));
         const IR::U8 rounding_imm = Imm8(static_cast<u8>(rounding));
@@ -2615,7 +2615,7 @@ public:
     }
 
     U64 FPUnsignedFixedToDouble(const U16U32U64& a, size_t fbits, FP::RoundingMode rounding) {
-        ASSERT(fbits <= (a.GetType() == Type::U16 ? 16 : (a.GetType() == Type::U32 ? 32 : 64)));
+        ASSERT(fbits <= static_cast<size_t>(a.GetType() == Type::U16 ? 16 : (a.GetType() == Type::U32 ? 32 : 64)));
 
         const IR::U8 fbits_imm = Imm8(static_cast<u8>(fbits));
         const IR::U8 rounding_imm = Imm8(static_cast<u8>(rounding));

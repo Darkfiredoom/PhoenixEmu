@@ -106,11 +106,17 @@ public:
     /// Sets if emulation is multicore or single core, must be set before Initialize
     void SetMulticore(bool is_multicore);
 
-    /// Resets the kernel to a clean slate for use.
+    /// Resets the kernel to a clean slate for use. Fails, with the kernel left as before it, when
+    /// the host can't commit the memory the kernel writes itself (Windows out of commit) or a
+    /// system memory allocation fails.
     Result Initialize();
 
     /// Clears all resources in use by the kernel instance.
     void Shutdown();
+
+    /// Waits until the services on the guest cores have started. One that still starts uses the
+    /// servers that CloseServices frees. Only for guest cores that run, as WaitForGuestServices.
+    void WaitForStartingServices();
 
     /// Close all active services in use by the kernel instance.
     void CloseServices();
@@ -119,6 +125,10 @@ public:
     /// ShutdownCores cuts short never frees its locks or takes back its callbacks, which the next
     /// game then meets. Only for guest cores that run: otherwise none of them ever returns.
     void WaitForGuestServices();
+
+    /// After CloseServices, waits until the services on host threads have returned. One that still
+    /// starts uses the service manager, Host1x and the kernel.
+    void WaitForHostServices();
 
     /// Retrieves a shared pointer to the system resource limit instance.
     const KResourceLimit* GetSystemResourceLimit() const;
@@ -206,6 +216,9 @@ public:
 
     /// Gets the current host_thread/guest_thread pointer.
     KThread* GetCurrentEmuThread() const;
+
+    /// The current thread if this host thread already has one. Does not create a dummy.
+    [[nodiscard]] KThread* GetCurrentEmuThreadIfSet() const noexcept;
 
     /// Sets the current guest_thread pointer.
     void SetCurrentEmuThread(KThread* thread);

@@ -51,7 +51,14 @@ struct LaunchParams {
     bool launch_setup = false;
 };
 
-LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept;
+LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[],
+                               int argc_w = -1) noexcept;
+/// Without a system: -u names are not looked up.
+LaunchParams ParseLaunchParams(int argc, char *argv[]) noexcept;
+LaunchParams ParseLaunchParams(int argc, char *argv[], wchar_t *argv_w[],
+                               int argc_w = -1) noexcept;
+/// What -h/--help and -v/--version print, or nothing when neither is given.
+std::optional<std::string> LaunchInformationText(int argc, char *argv[]);
 void ApplyLaunchParams(LaunchParams const& lp) noexcept;
 
 }

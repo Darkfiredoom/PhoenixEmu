@@ -45,6 +45,10 @@ Errno Translate(Network::Errno value) {
         return Errno::INPROGRESS;
     case Network::Errno::ISCONN:
         return Errno::ISCONN;
+    case Network::Errno::ADDRINUSE:
+        return Errno::ADDRINUSE;
+    case Network::Errno::ADDRNOTAVAIL:
+        return Errno::ADDRNOTAVAIL;
     default:
         UNIMPLEMENTED_MSG("Unimplemented errno={}", value);
         return Errno::SUCCESS;
@@ -139,6 +143,8 @@ Network::Domain Translate(Domain domain) {
         return Network::Domain::Unspecified;
     case Domain::INET:
         return Network::Domain::INET;
+    case Domain::INET6:
+        return Network::Domain::INET6;
     default:
         UNIMPLEMENTED_MSG("Unimplemented domain={}", domain);
         return {};
@@ -151,6 +157,8 @@ Domain Translate(Network::Domain domain) {
         return Domain::Unspecified;
     case Network::Domain::INET:
         return Domain::INET;
+    case Network::Domain::INET6:
+        return Domain::INET6;
     default:
         UNIMPLEMENTED_MSG("Unimplemented domain={}", domain);
         return {};

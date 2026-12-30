@@ -25,10 +25,6 @@ namespace Kernel {
 class KEvent;
 } // namespace Kernel
 
-namespace Service::Set {
-class ISystemSettingsServer;
-}
-
 namespace Service::HID {
 class AppletResource;
 class TouchSharedMemoryManager;
@@ -120,7 +116,6 @@ private:
         Core::HID::TouchScreenModeForNx::Finger};
 
     Core::System& system;
-    std::shared_ptr<Service::Set::ISystemSettingsServer> m_set_sys;
 };
 
 } // namespace Service::HID

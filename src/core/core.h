@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <compare>
 #include <cstddef>
 #include <deque>
 #include <functional>
@@ -125,6 +126,24 @@ extern std::atomic<u64> g_nx2_present_count;
 /// server runs (g_nx2_present_time_services: debug services alive), for its frame_times tool.
 extern std::array<std::atomic<u64>, 4096> g_nx2_present_times_ns;
 extern std::atomic<u32> g_nx2_present_time_services;
+struct GuestPresents {
+    /// The game session the count belongs to: every game counts from 1 again.
+    u64 session;
+    u64 count;
+
+    /// Later sessions have higher numbers, so this is the order of the presents.
+    auto operator<=>(const GuestPresents&) const = default;
+};
+/// Called by RecordGuestPresent with each new present, right after its count, while set. Only the
+/// debug server's input commands set it.
+extern std::atomic<void (*)(GuestPresents)> g_nx2_present_hook;
+void RecordGuestPresent();
+
+/// Restarts the count at 0 in a new session.
+void ResetGuestPresents();
+/// The presents of the current session up to the last one before before_ns on the steady clock
+/// (default: all). Throws std::runtime_error if the ring no longer reaches back to it.
+[[nodiscard]] GuestPresents ReadGuestPresents(u64 before_ns = ~u64{});
 
 class CpuManager;
 class Debugger;
@@ -151,6 +170,7 @@ enum class SystemResultStatus : u32 {
     ErrorUnknown,        ///< Any other error
     ErrorLoader,         ///< The base for loader errors (too many to repeat)
     ErrorMemoryAllocation = 0x10007, ///< Outside ErrorLoader plus the u16 loader result range
+    ErrorKernelBusy = 0x10008,       ///< The last kernel shutdown did not finish
 };
 
 [[nodiscard]] constexpr bool ResumesAfterStall(bool paused, bool stop_requested) {
@@ -196,6 +216,11 @@ public:
 
     /// Shutdown the main emulated process.
     void ShutdownMainProcess();
+
+    /// Brings up the kernel, Host1x and the GPU without an application process, audio or
+    /// services, for tests that need a GPU but no game. ShutdownMainProcess tears it down.
+    [[nodiscard]] SystemResultStatus InitializeForGpuReplay(Frontend::EmuWindow& emu_window,
+                                                            u64 program_id);
 
     /// Check if the core is shutting down.
     [[nodiscard]] bool IsShuttingDown() const;

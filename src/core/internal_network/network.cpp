@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -33,6 +34,8 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/string_util.h"
+#include "core/internal_network/local_redirect.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
 #include "core/internal_network/sockets.h"
@@ -786,7 +789,33 @@ u32 IPv4AddressToInteger(IPv4Address ip_addr) {
 }
 
 std::variant<std::vector<AddrInfo>, GetAddrInfoError> GetAddressInfo(
-    const std::string& host, const std::optional<std::string>& service) {
+    const std::string& host, const std::optional<std::string>& service, Domain family) {
+    const bool ipv6 = family == Domain::INET6;
+    if (LocalRedirect::Isolated()) {
+        SockAddrIn address{.family = ipv6 ? Domain::INET6 : Domain::INET};
+        auto name = Common::ToLower(host);
+        if (name == "localhost" || name == "localhost.") {
+            name = ipv6 ? "::1" : "127.0.0.1";
+        }
+        void* const ip = ipv6 ? address.ip6.data() : address.ip.data();
+        if (inet_pton(ipv6 ? AF_INET6 : AF_INET, name.c_str(), ip) != 1 ||
+            !LocalRedirect::IsLoopback(address)) {
+            return GetAddrInfoError::AGAIN;
+        }
+        if (service && !service->empty()) {
+            if (*service == "https" || *service == "http") {
+                address.portno = *service == "https" ? 443 : 80;
+            } else {
+                const char* const end = service->data() + service->size();
+                const auto [last, ec] = std::from_chars(service->data(), end, address.portno);
+                if (ec != std::errc{} || last != end) {
+                    return GetAddrInfoError::SERVICE;
+                }
+            }
+        }
+        return std::vector<AddrInfo>{{address.family, Type::STREAM, Protocol::TCP, address, host},
+                                     {address.family, Type::DGRAM, Protocol::UDP, address, host}};
+    }
     addrinfo hints{};
     hints.ai_family = AF_INET; // Switch only supports IPv4.
     addrinfo* addrinfo;

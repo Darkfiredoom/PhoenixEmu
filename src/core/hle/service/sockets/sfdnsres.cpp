@@ -6,6 +6,7 @@
 
 #include <array>
 #include <charconv>
+#include <cstring>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "core/hle/service/sockets/sfdnsres.h"
 #include "core/hle/service/sockets/sockets.h"
 #include "core/hle/service/sockets/sockets_translate.h"
+#include "core/internal_network/local_redirect.h"
 #include "core/internal_network/network.h"
 #include "core/memory.h"
 
@@ -212,7 +214,7 @@ static std::pair<u32, GetAddrInfoError> GetHostByNameRequestImpl(HLERequestConte
     std::string host = Common::StringFromBuffer(host_buffer);
     // Nextendo needs the names NSD gives even when a title asks for plain DNS (its /integration
     // page: the system rewrites the Nintendo Account names before DNS).
-    if (parameters.use_nsd_resolve || Common::Nextendo::OnlinePlayActive()) {
+    if (parameters.use_nsd_resolve || Network::LocalRedirect::OnlinePlayAllowed()) {
         host = Nextendo::ResolveFqdn(std::move(host));
     }
     // For now, ignore options, which are in input buffer 1 for GetHostByNameRequestWithOptions.
@@ -349,6 +351,20 @@ std::optional<Network::AddrInfo> LiteralAddrInfo(std::string_view host,
     };
 }
 
+Network::Domain HintsFamily(std::span<const u8> hints) {
+    // A serialized addrinfo: magic, ai_flags, ai_family, big-endian. Only AF_INET6 hints get
+    // IPv6 addresses; an unspecified family resolves IPv4 alone, as it always has.
+    std::array<u32_be, 3> header{};
+    if (hints.size() < sizeof(header)) {
+        return Network::Domain::INET;
+    }
+    std::memcpy(header.data(), hints.data(), sizeof(header));
+    if (header[0] == 0xBEEFCAFE && header[2] == static_cast<u32>(Domain::INET6)) {
+        return Network::Domain::INET6;
+    }
+    return Network::Domain::INET;
+}
+
 static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext& ctx,
                                                                 u64 program_id) {
     struct InputParameters {
@@ -366,7 +382,7 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
 
     const auto host_buffer = ctx.ReadBuffer(0);
     std::string host = Common::StringFromBuffer(host_buffer);
-    if (parameters.use_nsd_resolve || Common::Nextendo::OnlinePlayActive()) {
+    if (parameters.use_nsd_resolve || Network::LocalRedirect::OnlinePlayAllowed()) {
         host = Nextendo::ResolveFqdn(std::move(host));
     }
 
@@ -376,9 +392,11 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
         service = Common::StringFromBuffer(service_buffer);
     }
 
-    if (Common::Nextendo::OnlinePlayActive()) {
-        const std::span<const u8> hints =
-            ctx.CanReadBuffer(2) ? ctx.ReadBuffer(2) : std::span<const u8>{};
+    const std::span<const u8> hints =
+        ctx.CanReadBuffer(2) ? ctx.ReadBuffer(2) : std::span<const u8>{};
+    const Network::Domain family = HintsFamily(hints);
+
+    if (Network::LocalRedirect::OnlinePlayAllowed() && family != Network::Domain::INET6) {
         if (const auto literal = LiteralAddrInfo(host, service, hints)) {
             const std::vector<u8> data = SerializeAddrInfo({*literal}, host);
             ctx.WriteBuffer(data, 0);
@@ -394,10 +412,23 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
         return {0, GetAddrInfoError::AGAIN};
     }
 
-    // Serialized hints are otherwise ignored for now.
-
-    auto res_v = Network::GetAddressInfo(redirect.value_or(host), service);
+    auto res_v = Network::GetAddressInfo(redirect.value_or(host), service, family);
     if (auto* res = std::get_if<std::vector<Network::AddrInfo>>(&res_v)) {
+        std::array<u32_be, 5> header{};
+        if (Network::LocalRedirect::Isolated() && hints.size() >= sizeof(header)) {
+            std::memcpy(header.data(), hints.data(), sizeof(header));
+            if (header[0] == 0xBEEFCAFE) {
+                const u32 type = header[3];
+                const u32 protocol = header[4];
+                std::erase_if(*res, [&](const Network::AddrInfo& entry) {
+                    return (type && type != static_cast<u32>(Translate(entry.socket_type))) ||
+                           (protocol && protocol != static_cast<u32>(Translate(entry.protocol)));
+                });
+                if (res->empty()) {
+                    return {0, GetAddrInfoError::BADHINTS};
+                }
+            }
+        }
         if (redirect) {
             RememberRedirectedHost(*res, host);
         }

@@ -40,6 +40,7 @@
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/internal_network/emu_net_state.h"
+#include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
 
 namespace Network {
@@ -244,6 +245,18 @@ std::optional<Network::NetworkInterface> GetSelectedNetworkInterface() {
 void SelectFirstNetworkInterface() {
     if (auto const ifaces = Network::GetAvailableNetworkInterfaces(); ifaces.size() > 0)
         Settings::values.network_interface.SetValue(ifaces[0].name);
+}
+
+void LogSelectedNetworkInterface() {
+    const auto iface = GetSelectedNetworkInterface();
+    if (!iface) {
+        LOG_INFO(Network, "Network interface: none with an IPv4 address");
+        return;
+    }
+    const auto& saved = Settings::values.network_interface.GetValue();
+    const char* how = saved.empty() ? "automatic" : "selected";
+    LOG_INFO(Network, "Network interface: {} {} ({})", iface->name,
+             IPv4AddressToString(TranslateIPv4(iface->ip_address)), how);
 }
 
 } // namespace Network

@@ -480,10 +480,12 @@ private:
             }
             code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
 
+            const auto emitted = cache->emitter->Emit(ir_block);
             if (conf.counters) {
                 ++conf.counters->blocks_compiled;
+                conf.counters->code_bytes = cache->block_of_code->CodeBytesUsed();
             }
-            return cache->emitter->Emit(ir_block).entrypoint;
+            return emitted.entrypoint;
         }
     }
 

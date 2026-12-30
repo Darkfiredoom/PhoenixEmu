@@ -1649,6 +1649,10 @@ void QueryCacheRuntime::View3DRegs(Func&& func) {
     }
 }
 
+bool QueryCacheRuntime::IsHostConditionalRenderingSet() const {
+    return impl->is_hcr_running;
+}
+
 void QueryCacheRuntime::EndHostConditionalRendering() {
     PauseHostConditionalRendering();
     impl->hcr_is_set = false;

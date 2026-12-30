@@ -3221,6 +3221,9 @@ void TextureCacheRuntime::CopyImageMSAA(Image& dst, Image& src,
     if (copies.empty())
         return;
 
+    if (ENABLE_MSAA_RESOLVE_CONSUME) {
+        InvalidateResolveShadow(dst.Handle());
+    }
     const bool msaa_to_non_msaa = src.info.num_samples > 1 && dst.info.num_samples == 1;
     const u32 num_samples = msaa_to_non_msaa ? src.info.num_samples : dst.info.num_samples;
     if (ENABLE_MSAA_RESOLVE_CONSUME && msaa_to_non_msaa && copies.size() == 1 &&
@@ -3914,18 +3917,26 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
             image_copies.push_back(image_copy);
         }
 
-        if (msaa_upload_is_depth) {
-            runtime->blit_image_helper.CopyMSAADepth(runtime->render_pass_cache, Handle(),
-                                                     info.format, temp_vk_image, info.format,
-                                                     info.num_samples,
-                                                     {image_copies.data(), image_copies.size()},
-                                                     msaa_upload_copies_stencil, false);
-        } else {
-            runtime->blit_image_helper.CopyMSAA(runtime->render_pass_cache, Handle(), info.format,
-                                                temp_vk_image, info.format, info.num_samples,
-                                                {image_copies.data(), image_copies.size()}, false);
+        // The draw takes the image in the general layout. If it can't be recorded, the image has no
+        // contents yet and the mark is given back, so that the cache still gives it zeros.
+        const bool was_initialized = initialized;
+        runtime->TransitionImageLayout(*this);
+        try {
+            if (msaa_upload_is_depth) {
+                runtime->blit_image_helper.CopyMSAADepth(
+                    runtime->render_pass_cache, Handle(), info.format, temp_vk_image, info.format,
+                    info.num_samples, {image_copies.data(), image_copies.size()},
+                    msaa_upload_copies_stencil, false);
+            } else {
+                runtime->blit_image_helper.CopyMSAA(
+                    runtime->render_pass_cache, Handle(), info.format, temp_vk_image, info.format,
+                    info.num_samples, {image_copies.data(), image_copies.size()}, false);
+            }
+        } catch (...) {
+            initialized = was_initialized;
+            runtime->ReleaseMsaaScratchImage(temp_vk_image);
+            throw;
         }
-        initialized = true;
         runtime->ReleaseMsaaScratchImage(temp_vk_image);
 
         if (is_rescaled) {
@@ -3935,6 +3946,11 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
     }
 
     if (info.num_samples > 1) {
+        // Stencil alone has no upload, but it is drawn into all the same: zeros instead of what the
+        // memory held, and the layout with them.
+        if (!initialized && !runtime->ClearImage(*this)) {
+            runtime->TransitionImageLayout(*this);
+        }
         if (is_rescaled) {
             ScaleUp();
         }
@@ -4888,6 +4904,12 @@ bool Image::ScaleUp(bool ignore) {
     if (True(flags & ImageFlagBits::Rescaled)) {
         return false;
     }
+    // The scale helper draws color and depth only. Stencil alone that can't be scaled with a blit
+    // stays at its own size, and so do the targets it is bound with.
+    constexpr VkImageAspectFlags drawn = VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT;
+    if ((ImageAspectMask(info.format) & drawn) == 0 && NeedsScaleHelper()) {
+        return false;
+    }
     ASSERT(info.type != ImageType::Linear);
     const bool host_is_2d = info.type == ImageType::e2D;
     const u32 host_scaled_width = resolution.ScaleUp(info.size.width);
@@ -4921,6 +4943,35 @@ bool Image::ScaleUp(bool ignore) {
         aspect_mask = ImageAspectMask(info.format);
     }
     if (NeedsScaleHelper()) {
+        // The helper takes it in the general layout. BlitScale moves it there itself.
+        if (!scaled_has_layout) {
+            scheduler->RequestOutsideRenderPassOperationContext();
+            scheduler->Record(
+                [image = *scaled_image, aspect = aspect_mask](vk::CommandBuffer cmdbuf) {
+                    const VkImageMemoryBarrier barrier{
+                        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                        .pNext = nullptr,
+                        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                        .image = image,
+                        .subresourceRange{
+                            .aspectMask = aspect,
+                            .baseMipLevel = 0,
+                            .levelCount = VK_REMAINING_MIP_LEVELS,
+                            .baseArrayLayer = 0,
+                            .layerCount = VK_REMAINING_ARRAY_LAYERS,
+                        },
+                    };
+                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                           VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, barrier);
+                });
+            // Only once the barrier is recorded, as in TransitionImageLayout.
+            scaled_has_layout = true;
+        }
         if (!BlitScaleHelper(true)) {
             current_image = &Image::original_image;
             return false;
@@ -5003,10 +5054,7 @@ bool Image::BlitScaleHelper(bool scale_up) {
         .start = {0, 0},
         .end = {s32(dst_width), s32(dst_height)},
     };
-    const VkExtent2D extent{
-        .width = (std::max)(scaled_width, info.size.width) >> samples_x,
-        .height = (std::max)(scaled_height, info.size.height) >> samples_y,
-    };
+    const VkExtent2D extent{.width = dst_width, .height = dst_height};
 
     if (aspect_mask == VK_IMAGE_ASPECT_COLOR_BIT) {
         if (!blit_framebuffer)
@@ -6241,12 +6289,27 @@ bool TextureCacheRuntime::TranscodeAstcToBcnFused(
     return true;
 }
 
+namespace {
+/// The aspects a barrier for the whole of `image` names. Where the host has no S8_UINT, a format
+/// with depth too takes its place, and a barrier has to name both aspects of such an image
+/// (separateDepthStencilLayouts is not enabled).
+[[nodiscard]] VkImageAspectFlags BarrierAspectMask(const Device& device, const Image& image) {
+    if (image.info.format == PixelFormat::S8_UINT &&
+        MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, image.info.format).format !=
+            VK_FORMAT_S8_UINT) {
+        return VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+    }
+    return image.AspectMask();
+}
+} // Anonymous namespace
+
 bool TextureCacheRuntime::ClearImage(Image& image) {
     const VkImageAspectFlags aspect_mask = image.AspectMask();
+    const VkImageAspectFlags barrier_aspect_mask = BarrierAspectMask(device, image);
     const bool color = aspect_mask == VK_IMAGE_ASPECT_COLOR_BIT;
     const bool depth_stencil =
         (aspect_mask & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
-    if ((!color && !depth_stencil) || image.info.num_samples != 1 ||
+    if ((!color && !depth_stencil) ||
         VideoCore::Surface::DefaultBlockWidth(image.info.format) != 1 ||
         VideoCore::Surface::DefaultBlockHeight(image.info.format) != 1 ||
         True(image.flags & VideoCommon::ImageFlagBits::Converted)) {
@@ -6256,8 +6319,8 @@ bool TextureCacheRuntime::ClearImage(Image& image) {
     TransitionImageLayout(image);
     scheduler.RequestOutsideRenderPassOperationContext();
     const VkImage handle = image.Handle();
-    scheduler.Record([handle, aspect_mask, color](vk::CommandBuffer cmdbuf) {
-        const VkImageSubresourceRange range{aspect_mask, 0, VK_REMAINING_MIP_LEVELS, 0,
+    scheduler.Record([handle, barrier_aspect_mask, color](vk::CommandBuffer cmdbuf) {
+        const VkImageSubresourceRange range{barrier_aspect_mask, 0, VK_REMAINING_MIP_LEVELS, 0,
                                             VK_REMAINING_ARRAY_LAYERS};
         const VkImageMemoryBarrier before{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -6301,7 +6364,7 @@ void TextureCacheRuntime::TransitionImageLayout(Image& image) {
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = image.Handle(),
             .subresourceRange{
-                .aspectMask = image.AspectMask(),
+                .aspectMask = BarrierAspectMask(device, image),
                 .baseMipLevel = 0,
                 .levelCount = VK_REMAINING_MIP_LEVELS,
                 .baseArrayLayer = 0,

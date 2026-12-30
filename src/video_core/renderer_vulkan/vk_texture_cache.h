@@ -858,6 +858,8 @@ private:
     VkImageAspectFlags aspect_mask = 0;
     VkFormat host_format = VK_FORMAT_UNDEFINED;
     bool initialized = false;
+    /// Whether scaled_image was given its layout for BlitScaleHelper.
+    bool scaled_has_layout = false;
 
     std::optional<Framebuffer> scale_framebuffer;
     std::optional<Framebuffer> normal_framebuffer;

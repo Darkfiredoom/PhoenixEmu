@@ -114,6 +114,10 @@ void NoteListRead(MemoryManager& memory, s32 channel, GPUVAddr address, u64 devi
 static_assert(DmaPusher::DmaRegisterCount == Engines::MaxwellDMA::RegisterCount);
 static_assert(DmaPusher::InlineToMemoryRegisterCount == Engines::KeplerMemory::Regs::NUM_REGS);
 
+bool IsUnsupportedFermi2DMethod(Engines::EngineTypes type, u32 method) {
+    return type == Engines::EngineTypes::Fermi2D && method >= Engines::Fermi2D::Regs::NUM_REGS;
+}
+
 /// What the back writes running `method` of an engine the front sends methods to as they are
 /// (GpuSplit::Writes). A method the engine only keeps for later (its method sink) writes nothing
 /// yet. Copy launches write the caches where they read GPU-written memory; what they copy to and
@@ -605,6 +609,8 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                     u32 batch_count = 0;
                     while (batch_count < available &&
                            (dma_state.method + batch_count) < subchannel->execution_mask.size() &&
+                           !IsUnsupportedFermi2DMethod(subchannel_type[dma_state.subchannel],
+                                                       dma_state.method + batch_count) &&
                            !subchannel->execution_mask[dma_state.method + batch_count]) {
                         ++batch_count;
                     }
@@ -769,6 +775,9 @@ void DmaPusher::CallMethod(u32 argument) {
             return;
         }
         const auto engine_type = subchannel_type[dma_state.subchannel];
+        if (IsUnsupportedFermi2DMethod(engine_type, dma_state.method)) {
+            return;
+        }
         ShadowEngineMethod(engine_type, dma_state.method, argument);
         const bool writer = split.Active() &&
                             IsMemoryWriter(*subchannel, engine_type, dma_state.method);
@@ -838,6 +847,9 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             return;
         }
         const auto engine_type = subchannel_type[dma_state.subchannel];
+        if (IsUnsupportedFermi2DMethod(engine_type, dma_state.method)) {
+            return;
+        }
         const bool writer = split.Active() &&
                             IsMemoryWriter(*subchannel, engine_type, dma_state.method);
         SCOPE_EXIT {

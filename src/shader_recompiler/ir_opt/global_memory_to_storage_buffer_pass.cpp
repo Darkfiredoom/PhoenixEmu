@@ -101,6 +101,10 @@ struct StorageInfo {
     bool bind_competing_loaded{true};
     /// A paired access bound the loaded pointers that compete with its pair.
     bool competing_loaded_bound{};
+    /// Follow a field added to the phi or select of a pointer array's offset; cleared when the
+    /// slots found that way leave too few bindings.
+    bool bind_field_slots{true};
+    bool field_slots_seen{};
     /// Pointer table entries reached through a phi or select of table pointers, or through a
     /// table pointer read from a dynamically indexed constant buffer array. They are bound only
     /// in the bindings the program's other storage buffers leave free (table_budget).
@@ -108,6 +112,8 @@ struct StorageInfo {
     bool tables_seen{};
     size_t table_budget{};
     size_t table_used{};
+    /// Storage buffers AddNVNStorageBuffers can still add, which the table entries leave room for.
+    size_t nvn_reserve{};
     /// The storage buffers the pass without table entries bound; bound again, they take nothing
     /// from table_budget, which they were left out of.
     StorageBufferSet counted;
@@ -1112,45 +1118,116 @@ std::optional<std::pair<u32, u32>> DynamicPointerSlots(const IR::Value& offset) 
     return std::pair{base, *stride};
 }
 
-/// Slots of a pointer array read at a dynamic offset, following phis and selects of the offset.
-/// A stride of zero is a single slot.
-void CollectPointerSlots(const IR::Value& offset, small_vector<std::pair<u32, u32>, 4>& slots,
-                         std::unordered_set<const IR::Inst*>& visited) {
-    small_vector<IR::Value, 16> pending{offset};
-    while (!pending.empty()) {
-        const IR::Value value{pending.back()};
-        pending.pop_back();
-        if (value.IsImmediate()) {
-            if (std::ranges::find(slots, std::pair{value.U32(), 0U}) == slots.end()) {
-                slots.emplace_back(value.U32(), 0U);
+/// The most storage buffers AddNVNStorageBuffers can add to a program that keeps a global access:
+/// it binds the NVN descriptors in bank 0 that the program may read (see CheckCBufNVN) and that
+/// aren't bound already.
+size_t NvnStorageBufferReserve(const IR::Program& program, const StorageBufferSet& bound = {}) {
+    static constexpr size_t num_buffers{16};
+    static constexpr u32 descriptors_begin{0x110};
+    static constexpr u32 descriptors_end{0x610};
+    flat_set<u32> descriptors;
+    for (const IR::Block* const block : program.post_order_blocks) {
+        for (const IR::Inst& inst : block->Instructions()) {
+            switch (inst.GetOpcode()) {
+            case IR::Opcode::GetCbufU8:
+            case IR::Opcode::GetCbufS8:
+            case IR::Opcode::GetCbufU16:
+            case IR::Opcode::GetCbufS16:
+            case IR::Opcode::GetCbufU32:
+            case IR::Opcode::GetCbufF32:
+            case IR::Opcode::GetCbufU32x2:
+                break;
+            default:
+                continue;
             }
-            continue;
-        }
-        const IR::Inst* const inst{value.InstRecursive()};
-        if (!visited.insert(inst).second) {
-            continue;
-        }
-        if (const auto pattern{DynamicPointerSlots(value)}) {
-            if (std::ranges::find(slots, *pattern) == slots.end()) {
-                slots.push_back(*pattern);
+            const IR::Value index{inst.Arg(0)};
+            const IR::Value offset{inst.Arg(1)};
+            if (!index.IsImmediate() || (index.U32() == 0 && !offset.IsImmediate())) {
+                return num_buffers;
             }
-            continue;
-        }
-        switch (inst->GetOpcode()) {
-        case IR::Opcode::Phi:
-            for (size_t arg = inst->NumArgs(); arg-- > 0;) {
-                pending.push_back(inst->Arg(arg));
+            if (index.U32() == 0 && offset.U32() >= descriptors_begin &&
+                offset.U32() < descriptors_end &&
+                !bound.contains(StorageBufferAddr{.index = 0, .offset = offset.U32() & ~0xfU})) {
+                descriptors.insert(offset.U32() / 0x10);
             }
-            break;
-        case IR::Opcode::SelectU32:
-            pending.push_back(inst->Arg(2));
-            pending.push_back(inst->Arg(1));
-            break;
-        default:
-            break;
         }
     }
+    return (std::min)(descriptors.size(), num_buffers);
 }
+
+/// Slots of a pointer array read at a dynamic offset, following phis and selects of the offset.
+/// A stride of zero is a single slot. Returns false when a path of the offset matches no slot
+/// pattern.
+class PointerSlotCollector {
+public:
+    explicit PointerSlotCollector(StorageInfo& info_) : info{info_} {}
+
+    bool Collect(const IR::Value& offset) {
+        std::unordered_set<const IR::Inst*> visited;
+        return Visit(offset, visited, std::nullopt) && !slots.empty();
+    }
+
+    small_vector<std::pair<u32, u32>, 4> slots;
+
+private:
+    bool Visit(const IR::Value& offset, std::unordered_set<const IR::Inst*>& visited,
+               std::optional<u32> field) {
+        if (offset.IsImmediate()) {
+            return Add(offset.U32(), 0U, field);
+        }
+        const IR::Inst* const inst{offset.InstRecursive()};
+        if (!visited.insert(inst).second) {
+            return true;
+        }
+        if (const auto pattern{DynamicPointerSlots(offset)}) {
+            return Add(pattern->first, pattern->second, field);
+        }
+        switch (inst->GetOpcode()) {
+        case IR::Opcode::Phi: {
+            bool complete{true};
+            for (size_t arg = 0; arg < inst->NumArgs(); ++arg) {
+                complete &= Visit(inst->Arg(arg), visited, field);
+            }
+            return complete;
+        }
+        case IR::Opcode::SelectU32: {
+            const bool lhs{Visit(inst->Arg(1), visited, field)};
+            return Visit(inst->Arg(2), visited, field) && lhs;
+        }
+        case IR::Opcode::IAdd32: {
+            // A field of a record whose offset is a phi or select: c3[phi(i * 32) + 8] in the copy
+            // kernels of Resident Evil Requiem and Monster Hunter Stories 3. Only one such
+            // addition is followed, so an offset that grows around a loop stays bounded.
+            const size_t record{inst->Arg(0).IsImmediate() ? 1U : 0U};
+            if (field || inst->Arg(record).IsImmediate() || !inst->Arg(record ^ 1).IsImmediate()) {
+                return false;
+            }
+            info.field_slots_seen = true;
+            if (!info.bind_field_slots) {
+                return false;
+            }
+            std::unordered_set<const IR::Inst*> record_visited;
+            return Visit(inst->Arg(record), record_visited, inst->Arg(record ^ 1).U32());
+        }
+        default:
+            return false;
+        }
+    }
+
+    /// Returns false for a field below the start of the buffer: slots are searched upwards.
+    bool Add(u32 first, u32 stride, std::optional<u32> field) {
+        const std::pair slot{first + field.value_or(0U), stride};
+        if (field && static_cast<s32>(slot.first) < 0) {
+            return false;
+        }
+        if (std::ranges::find(slots, slot) == slots.end()) {
+            slots.push_back(slot);
+        }
+        return true;
+    }
+
+    StorageInfo& info;
+};
 
 /// Native programs: every constant buffer pointer the low address can come from, following only
 /// additions, selects and phis. A predicated address assignment becomes a phi whose other input
@@ -1176,10 +1253,9 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
             const IR::Value offset{inst->Arg(1)};
             if (index.IsImmediate() && !offset.IsImmediate()) {
                 static constexpr u32 max_slots{16};
-                small_vector<std::pair<u32, u32>, 4> slots;
-                std::unordered_set<const IR::Inst*> slot_visited;
-                CollectPointerSlots(offset, slots, slot_visited);
-                for (const auto& [first, stride] : slots) {
+                PointerSlotCollector collector{info};
+                collector.Collect(offset);
+                for (const auto& [first, stride] : collector.slots) {
                     if (stride != 0) {
                         info.native_arrays[low_addr.InstRecursive()].push_back(
                             {.first{.index = index.U32(), .offset = first}, .stride = stride});
@@ -1331,10 +1407,9 @@ small_vector<StorageBufferAddr, 4> NativePointerCandidates(const IR::U32& low_ad
                     continue;
                 }
                 static constexpr u32 max_slots{16};
-                small_vector<std::pair<u32, u32>, 4> slots;
-                std::unordered_set<const IR::Inst*> slot_visited;
-                CollectPointerSlots(holder->Arg(1), slots, slot_visited);
-                for (const auto& [first, stride] : slots) {
+                PointerSlotCollector collector{info};
+                collector.Collect(holder->Arg(1));
+                for (const auto& [first, stride] : collector.slots) {
                     if (stride != 0) {
                         info.native_arrays[low_addr.InstRecursive()].push_back(
                             {.first{.index = index, .offset = first, .indirect = indirect},
@@ -2130,6 +2205,7 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
     StorageInfo info;
     // Without 64-bit integers the backend cannot route global accesses among bound buffers.
     info.bind_competing_loaded = host_info.support_int64;
+    info.nvn_reserve = NvnStorageBufferReserve(program);
     info.iterator_words = CollectIteratorWords(program);
     info.atomic_pointers = CollectAtomicPointers(program);
     const auto collect = [&] {
@@ -2145,6 +2221,19 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         }
     };
     collect();
+    if (info.field_slots_seen &&
+        info.set.size() + NvnStorageBufferReserve(program, info.set) > max_ssbos) {
+        // Not enough bindings for the pointers read at a field of a phi or select, with those
+        // AddNVNStorageBuffers can still add: leave them out.
+        StorageInfo without_fields;
+        without_fields.iterator_words = std::move(info.iterator_words);
+        without_fields.atomic_pointers = std::move(info.atomic_pointers);
+        without_fields.bind_competing_loaded = info.bind_competing_loaded;
+        without_fields.bind_field_slots = false;
+        without_fields.nvn_reserve = info.nvn_reserve;
+        info = std::move(without_fields);
+        collect();
+    }
     if (info.competing_loaded_bound && info.set.size() > max_ssbos) {
         // Not enough bindings for the loaded pointers that compete with paired ones: keep the
         // pairs, as if no loaded pointer competed.
@@ -2152,6 +2241,8 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         paired.iterator_words = std::move(info.iterator_words);
         paired.atomic_pointers = std::move(info.atomic_pointers);
         paired.bind_competing_loaded = false;
+        paired.bind_field_slots = info.bind_field_slots;
+        paired.nvn_reserve = info.nvn_reserve;
         info = std::move(paired);
         collect();
     }
@@ -2161,8 +2252,16 @@ void GlobalMemoryToStorageBufferPass(Environment& env, IR::Program& program,
         with_tables.iterator_words = info.iterator_words;
         with_tables.atomic_pointers = info.atomic_pointers;
         with_tables.bind_competing_loaded = info.bind_competing_loaded;
+        with_tables.bind_field_slots = info.bind_field_slots;
         with_tables.tables_enabled = true;
         with_tables.table_budget = max_ssbos - info.set.size();
+        with_tables.nvn_reserve = info.nvn_reserve;
+        if (info.field_slots_seen && info.bind_field_slots) {
+            // The field slots took bindings that AddNVNStorageBuffers may have been left before.
+            with_tables.table_budget -=
+                (std::min)(with_tables.table_budget, NvnStorageBufferReserve(program, info.set));
+            with_tables.nvn_reserve = 0;
+        }
         with_tables.counted = info.set;
         std::swap(info, with_tables);
         collect();

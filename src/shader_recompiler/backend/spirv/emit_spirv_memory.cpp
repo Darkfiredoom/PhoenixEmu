@@ -36,7 +36,7 @@ Id StoragePointer(EmitContext& ctx, const IR::Value& binding, const IR::Value& o
     if (!binding.IsImmediate()) {
         throw NotImplementedException("Dynamic storage buffer indexing");
     }
-    const Id ssbo{ctx.ssbos[binding.U32()].*member_ptr};
+    const Id ssbo{ctx.StorageBuffer(binding.U32(), type_def, member_ptr)};
     const Id index{StorageIndex(ctx, offset, element_size, index_offset)};
     return ctx.OpAccessChain(type_def.element, ssbo, ctx.u32_zero_value, index);
 }
@@ -76,22 +76,38 @@ void WriteStorageByCasLoop(EmitContext& ctx, const IR::Value& binding, const IR:
     ctx.OpFunctionCall(ctx.TypeVoid(), ctx.write_storage_cas_loop_func, pointer, value, bit_offset,
                        bit_count);
 }
+
+/// The bits of an 8 or 16-bit global load, from the 32-bit word that holds them. These accesses
+/// are naturally aligned, so a value never spans two words.
+template <u32 bit_size, bool is_signed>
+Id LoadGlobalSubword(EmitContext& ctx, Id address) {
+    if (!ctx.profile.support_int64) {
+        return EmitLoadGlobal32(ctx, address);
+    }
+    const Id word_address{ctx.OpBitwiseAnd(ctx.U64, address, ctx.Constant(ctx.U64, ~u64{3}))};
+    const Id word{EmitLoadGlobal32(ctx, word_address)};
+    const Id byte{ctx.OpBitwiseAnd(ctx.U32[1], ctx.OpUConvert(ctx.U32[1], address), ctx.Const(3u))};
+    const Id shift{ctx.OpShiftLeftLogical(ctx.U32[1], byte, ctx.Const(3u))};
+    const Id bits{ctx.Const(bit_size)};
+    return is_signed ? ctx.OpBitFieldSExtract(ctx.U32[1], word, shift, bits)
+                     : ctx.OpBitFieldUExtract(ctx.U32[1], word, shift, bits);
+}
 } // Anonymous namespace
 
-void EmitLoadGlobalU8(EmitContext&) {
-    throw NotImplementedException("SPIR-V Instruction");
+Id EmitLoadGlobalU8(EmitContext& ctx, Id address) {
+    return LoadGlobalSubword<8, false>(ctx, address);
 }
 
-void EmitLoadGlobalS8(EmitContext&) {
-    throw NotImplementedException("SPIR-V Instruction");
+Id EmitLoadGlobalS8(EmitContext& ctx, Id address) {
+    return LoadGlobalSubword<8, true>(ctx, address);
 }
 
-void EmitLoadGlobalU16(EmitContext&) {
-    throw NotImplementedException("SPIR-V Instruction");
+Id EmitLoadGlobalU16(EmitContext& ctx, Id address) {
+    return LoadGlobalSubword<16, false>(ctx, address);
 }
 
-void EmitLoadGlobalS16(EmitContext&) {
-    throw NotImplementedException("SPIR-V Instruction");
+Id EmitLoadGlobalS16(EmitContext& ctx, Id address) {
+    return LoadGlobalSubword<16, true>(ctx, address);
 }
 
 Id EmitLoadGlobal32(EmitContext& ctx, Id address) {

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -274,7 +277,9 @@ public:
     Id image_u32{};
 
     std::array<UniformDefinitions, Info::MAX_CBUFS> cbufs{};
+    /// Read through StorageBuffer: with storage_buffer_array every entry is the array's variable
     std::array<StorageDefinitions, Info::MAX_SSBOS> ssbos{};
+    bool storage_buffer_array{};
     std::vector<TextureBufferDefinition> texture_buffers;
     std::vector<ImageBufferDefinition> image_buffers;
     std::vector<TextureDefinition> textures;
@@ -461,6 +466,10 @@ public:
     bool uses_nonuniform_storage_image{};
     bool uses_nonuniform_uniform_texel_buffer{};
     bool uses_nonuniform_storage_texel_buffer{};
+
+    /// The storage buffer at `index`, as a pointer to its struct
+    Id StorageBuffer(u32 index, const StorageTypeDefinition& type_def,
+                     Id StorageDefinitions::*member);
 
 private:
     /// Sirit deduplicates constants, but by hashing a freshly allocated copy of their words on

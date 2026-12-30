@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -6,6 +9,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <span>
@@ -13,6 +17,7 @@
 #include <bitset>
 #include <map>
 
+#include "common/assert.h"
 #include "common/common_types.h"
 #include "shader_recompiler/frontend/ir/type.h"
 #include "shader_recompiler/storage_write_extent.h"
@@ -373,11 +378,19 @@ struct Info {
     bool uses_global_memory{};
     bool requires_coherent_global_memory{};
     bool requires_coherent_image_memory{};
+    /// A texture or image's handle word is a pointer the program doesn't bind as a storage
+    /// buffer: the capture saw that pointer null or unmapped, and a capture with it mapped
+    /// translates differently (a handle program or table instead of the word)
+    bool binds_unmapped_pointer_word{};
     /// Set by the SPIR-V backend when HMMA runs on cooperative matrices, which need full subgroups
     bool uses_cooperative_matrix{};
     /// Native global accesses whose pointer is chosen at run time: every storage buffer descriptor
     /// is a candidate and its bound length (not an NVN size word) limits the range.
     bool native_global_bounds{};
+    /// The storage buffers are one descriptor array at the first one's binding, which global
+    /// accesses index (HostTranslateInfo::index_storage_buffer_array). The SPIR-V and the
+    /// descriptor set layout both follow this.
+    bool storage_buffer_array{};
     bool uses_atomic_image_u32{};
     bool uses_shadow_lod{};
     bool keeps_divergent_barriers{};
@@ -425,6 +438,13 @@ u32 NumDescriptors(const Descriptors& descriptors) {
 }
 
 
+/// Whether storage buffer atomics run as compare-exchange loops, functions that take the buffer
+[[nodiscard]] inline bool UsesStorageCasLoops(const Info& info) noexcept {
+    return info.uses_global_increment || info.uses_global_decrement || info.uses_atomic_f32_add ||
+           info.uses_atomic_f16x2_add || info.uses_atomic_f16x2_min || info.uses_atomic_f16x2_max ||
+           info.uses_atomic_f32x2_add || info.uses_atomic_f32x2_min || info.uses_atomic_f32x2_max;
+}
+
 /// Operations of a handle program, a stack machine over 32-bit words. Operands follow the
 /// operation code in the program; values are popped right operand first.
 enum class HandleOp : u32 {
@@ -442,21 +462,78 @@ enum class HandleOp : u32 {
     Index,  ///< the element of the descriptor array being computed (see TextureDescriptor)
 };
 
-/// Runs a handle program; read_cbuf(index, offset) and read_storage(binding, offset) return the
-/// words it reads, and element is the descriptor array element computed (HandleOp::Index).
-/// Returns nothing for a malformed program.
-template <typename ReadCbuf, typename ReadStorage>
-std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& read_cbuf,
-                                         ReadStorage&& read_storage, u32 element = 0) {
-    std::array<u32, 64> stack{};
+/// How many values EvaluateHandleProgram keeps at once. The texture pass uses no program that needs
+/// more, and nests its build too little to make one (see MaxHandlePending there).
+inline constexpr size_t MAX_HANDLE_PROGRAM_STACK = 1024;
+/// Programs of up to this many words are evaluated on a stack of as many entries, which they can't
+/// overflow: an operation takes a word at least and leaves one value more at most. Longer programs
+/// are rare, and a large stack costs each evaluation (a frame over a page is probed on Windows).
+inline constexpr size_t SHORT_HANDLE_PROGRAM_WORDS = 128;
+
+/// The most values evaluating a handle program keeps at once.
+[[nodiscard]] inline size_t HandleProgramStackNeed(std::span<const u32> code) {
+    size_t size{};
+    size_t need{};
+    // As in the evaluator, an operation short of operands still leaves its result.
+    const auto replace = [&size](size_t operands) { size = size - (std::min)(size, operands) + 1; };
+    for (size_t pc = 0; pc < code.size();) {
+        switch (static_cast<HandleOp>(code[pc++])) {
+        case HandleOp::Cbuf:
+            pc += 2;
+            replace(0);
+            break;
+        case HandleOp::Immediate:
+        case HandleOp::Load:
+            ++pc;
+            replace(0);
+            break;
+        case HandleOp::Index:
+            replace(0);
+            break;
+        case HandleOp::CbufDynamic:
+        case HandleOp::Storage:
+            ++pc;
+            replace(1);
+            break;
+        case HandleOp::Neg:
+        case HandleOp::Not:
+        case HandleOp::LNot:
+            replace(1);
+            break;
+        case HandleOp::Tee:
+            ++pc;
+            break;
+        case HandleOp::Select:
+            replace(3);
+            break;
+        default: // The operations on two values
+            replace(2);
+            break;
+        }
+        need = (std::max)(need, size);
+    }
+    return need;
+}
+
+/// EvaluateHandleProgram on a stack of StackSize entries, checked where the code can overflow it.
+template <size_t StackSize, typename ReadCbuf, typename ReadStorage>
+std::optional<u32> RunHandleProgram(std::span<const u32> code, ReadCbuf& read_cbuf,
+                                    ReadStorage& read_storage, u32 element) {
+    std::array<u32, StackSize> stack;
     std::array<u32, 256> slots{};
     size_t size = 0;
     const auto pop = [&]() -> u32 { return size > 0 ? stack[--size] : 0; };
-    const auto push = [&](u32 value) {
-        if (size < stack.size()) stack[size++] = value;
-    };
+    const auto push = [&](u32 value) { stack[size++] = value; };
     for (size_t pc = 0; pc < code.size();) {
         const HandleOp op = static_cast<HandleOp>(code[pc++]);
+        if constexpr (StackSize > SHORT_HANDLE_PROGRAM_WORDS) {
+            // The operations that take no value off the stack for the one they put on it. Going on
+            // without a value would give another handle than the program's.
+            if (size == stack.size() && (op == HandleOp::Immediate || op == HandleOp::Cbuf ||
+                                         op == HandleOp::Load || op == HandleOp::Index)) {
+                return std::nullopt;
+            }
+        }
         const auto operand = [&]() -> u32 { return pc < code.size() ? code[pc++] : 0; };
         if (op == HandleOp::Immediate) {
             push(operand());
@@ -535,6 +612,26 @@ std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& r
     }
     if (size != 1) return std::nullopt;
     return stack[0];
+}
+
+/// Not inlined, to keep its stack out of the callers' frames.
+template <typename ReadCbuf, typename ReadStorage>
+PHOENIX_NO_INLINE std::optional<u32> RunLongHandleProgram(std::span<const u32> code,
+                                                          ReadCbuf& read_cbuf,
+                                                          ReadStorage& read_storage, u32 element) {
+    return RunHandleProgram<MAX_HANDLE_PROGRAM_STACK>(code, read_cbuf, read_storage, element);
+}
+
+/// Runs a handle program; read_cbuf(index, offset) and read_storage(binding, offset) return the
+/// words it reads, and element is the descriptor array element computed (HandleOp::Index).
+/// Returns nothing for a malformed program or one needing more than MAX_HANDLE_PROGRAM_STACK.
+template <typename ReadCbuf, typename ReadStorage>
+std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& read_cbuf,
+                                         ReadStorage&& read_storage, u32 element = 0) {
+    if (code.size() > SHORT_HANDLE_PROGRAM_WORDS) {
+        return RunLongHandleProgram(code, read_cbuf, read_storage, element);
+    }
+    return RunHandleProgram<SHORT_HANDLE_PROGRAM_WORDS>(code, read_cbuf, read_storage, element);
 }
 
 } // namespace Shader

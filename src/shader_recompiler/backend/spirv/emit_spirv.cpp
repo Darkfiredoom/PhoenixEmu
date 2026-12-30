@@ -167,6 +167,13 @@ void Traverse(EmitContext& ctx, IR::Program& program) {
         switch (node.type) {
         case IR::AbstractSyntaxNode::Type::Block: {
             const Id label{node.data.block->Definition<Id>()};
+            if (!Sirit::ValidId(label)) {
+                // Only the blocks of program.blocks get a label. One RemoveUnreachableBlocks took
+                // out (a block no other block reaches, such as the one after a call that never
+                // returns) keeps its place in the syntax list, and later nodes may use its values,
+                // so the program can't be emitted.
+                throw NotImplementedException("Block removed from the program");
+            }
             if (current_block) {
                 ctx.OpBranch(label);
             }
@@ -566,6 +573,9 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
         if (ctx.profile.supported_spirv < 0x00010500)
             ctx.AddExtension("SPV_EXT_descriptor_indexing");
         ctx.AddCapability(spv::Capability::ShaderNonUniform);
+        if (info.storage_buffer_array) {
+            ctx.AddCapability(spv::Capability::StorageBufferArrayNonUniformIndexing);
+        }
         if (ctx.uses_nonuniform_sampled_image) {
             ctx.AddCapability(spv::Capability::SampledImageArrayNonUniformIndexing);
         }

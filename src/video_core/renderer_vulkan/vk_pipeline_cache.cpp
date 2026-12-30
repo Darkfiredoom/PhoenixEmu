@@ -757,6 +757,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_byte_addressed_r16 = true,
         // The arrays are indexed per invocation, which needs nonuniform indexing to be defined.
         .support_handle_table_arrays = device.IsSampledImageArrayNonUniformIndexingSupported(),
+        .needs_merge_leftover_removal = driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY,
+        .index_storage_buffer_array = device.IsStorageBufferArrayNonUniformIndexingSupported(),
     };
     host_info.ApplyDescriptorLimitPolicy();
 
@@ -3811,8 +3813,8 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             if (VideoCommon::Nx2Perf::Verify()) {
                 const Shader::Profile stage_profile =
                     StageProfileForSubgroupSize(device, profile, program, &runtime_info);
-                reference_spirv[stage_index] =
-                    EmitSPIRV(stage_profile, runtime_info, program, binding);
+                reference_spirv[stage_index] = EmitPipelineShader(
+                    stage_profile, runtime_info, program, binding, key.unique_hashes[index]);
             }
         } else {
             const auto begin = std::chrono::steady_clock::now();
@@ -4159,6 +4161,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(
         Shader::Optimization::SharedMemoryBoundsPass(program, max_shared_memory);
         program.shared_memory_size = max_shared_memory;
     }
+    KeepKnownRouting(program, key.unique_hash);
     const Shader::Profile compute_profile =
         StageProfileForSubgroupSize(device, profile, program, nullptr);
     std::vector<u32> code{EmitSPIRV(compute_profile, program)};

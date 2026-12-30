@@ -28,7 +28,7 @@ inline constexpr u32 GeometryExitSetupInstructions = 5;
 template <typename Code>
 GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
     constexpr u32 ModeMask = 0xc00001ffU;
-    constexpr size_t Setup = GeometryExitSetupInstructions;
+    constexpr size_t SetupCount = GeometryExitSetupInstructions;
     GeometryExitEnvelope result;
     const auto fail = [&](size_t index, std::string_view reason) {
         result.exits.clear();
@@ -64,14 +64,14 @@ GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
     };
 
     const size_t count = code.size();
-    if (count < Setup + 4) return fail(count, "native exit envelope truncated");
+    if (count < SetupCount + 4) return fail(count, "native exit envelope truncated");
     const u32 target = code[1].words[1];
     if (!is(0, 0x734e, 0, 0) || !is(1, 0x37802, target, 0xf00) || !is(2, 0x7210, 3, 0x07f1e0ff) ||
         !(is(3, 0x01017210, 0xff, 0x007fe4ff) || is(3, 0xff017224, 0xff, 0x000e0401)) ||
         !is(4, 0x7357, 0, 0))
         return fail(0, "native exit handler installation");
     const size_t handler = target / 16;
-    if (target % 16 || handler <= Setup + 1 || handler + 3 != count)
+    if (target % 16 || handler <= SetupCount + 1 || handler + 3 != count)
         return fail(1, "native exit handler location");
     if (!is(handler, 0x00ff7324, 0xff, 0) || !is(handler + 1, 0x7957, 0, 0) ||
         !is(handler + 2, 0x794d, 0, 0x03800000))
@@ -79,7 +79,7 @@ GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
     if (!(is_exit(handler - 1) && bits(handler - 1, 12, 4) == 7) && !is_return(handler - 1))
         return fail(handler - 1, "native exit handler reached by fallthrough");
 
-    for (size_t index = Setup; index < handler; ++index) {
+    for (size_t index = SetupCount; index < handler; ++index) {
         const u32 opcode = bits(index, 0, 12), family = opcode & 0x1ff;
         if (family == 0x14e || (family >= 0x154 && family <= 0x157))
             return fail(index, "native exit handler state access in body");
@@ -106,13 +106,13 @@ GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
         const s64 relative = opcode == 0x945 ? s64{static_cast<s32>(words[1])}
                                              : static_cast<s64>(raw << 14) >> 14;
         const s64 destination = static_cast<s64>(index) * 16 + 16 + relative;
-        if (destination % 16 || destination < static_cast<s64>(Setup * 16) ||
+        if (destination % 16 || destination < static_cast<s64>(SetupCount * 16) ||
             destination >= static_cast<s64>(handler * 16))
             return fail(index, "native branch leaves exit envelope body");
     }
 
     u32 live_registers = 0b1011, live_predicates = 0b1;
-    for (size_t index = Setup; live_registers || live_predicates; ++index) {
+    for (size_t index = SetupCount; live_registers || live_predicates; ++index) {
         const u32 opcode = bits(index, 0, 12), family = opcode & 0x1ff;
         const u32 form = (opcode >> 9) & 7, guard = bits(index, 12, 4);
         u32 reads = 0, read_predicates = 0, writes = 0, write_predicates = 0;
@@ -126,7 +126,13 @@ GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
             if (form == 2 || form == 3 || form == 7) read_register(bits(index, 64, 8));
             if (has_c && (form == 1 || form == 4 || form == 5 || form == 6)) read_register(bits(index, 64, 8));
         };
-        read_predicate(guard & 7);
+        // The uniform datapath instructions below (ULDC, UIADD3, ULEA, UIMAD, UPRMT, UMOV) are
+        // guarded by a uniform predicate UPn, not Pn (lower_to_maxwell swaps it in from R239).
+        const bool uniform_datapath = opcode == 0xab9 || opcode == 0x290 || opcode == 0x890 ||
+                                      opcode == 0x291 || opcode == 0x891 || opcode == 0x2a4 ||
+                                      opcode == 0x8a4 || opcode == 0x896 || opcode == 0x882 ||
+                                      opcode == 0xc82;
+        if (!uniform_datapath) read_predicate(guard & 7);
         if (is_exit(index)) {
             if (guard != 7)
                 return fail(index, "native instruction before exit setup state is dead");
@@ -139,7 +145,40 @@ GeometryExitEnvelope AnalyzeGeometryExit(const Code& code) {
         if (opcode == 0x919 || opcode == 0x920 || opcode == 0x923) {
             if (opcode != 0x919) read_register(bits(index, 24, 8));
             write_register(bits(index, 16, 8));
-        } else if (opcode == 0x805 || opcode == 0xab9 || opcode == 0x945) {
+        } else if (opcode == 0x805) {
+            // CS2R SRZ: the 64-bit form zeroes a register pair.
+            write_register(bits(index, 16, 8));
+            if (bits(index, 80, 1)) write_register(bits(index, 16, 8) + 1);
+        } else if (uniform_datapath || opcode == 0x945) {
+            // No general registers or P predicates.
+        } else if (opcode == 0x3c2) {
+            // R2UR: reads a into a uniform register.
+            read_register(bits(index, 24, 8));
+        } else if (opcode == 0xb66) {
+            // TLD.SCR: a 1D or 2D .LZ fetch reads x from a and y from b, a 2D one with a sample (.MS)
+            // or offsets x and y from a and the other from b, a 3D or 2D array .LZ one a pair from a
+            // and the rest from b; other forms count as a coordinate group and a pair.
+            const u32 dimension = bits(index, 61, 3), a = bits(index, 24, 8), b = bits(index, 32, 8);
+            const bool multisample = bits(index, 78, 1) != 0;
+            const bool level = bits(index, 87, 3) == 3, offsets = bits(index, 76, 1) != 0;
+            u32 in_a = 3, in_b = 2;
+            if (multisample || (offsets && !level) ? dimension == 1
+                                                   : !level && (dimension == 2 || dimension == 5)) {
+                in_a = 2;
+                in_b = 1;
+            } else if (!level && !offsets && !multisample && dimension <= 1) {
+                in_a = 1;
+                in_b = dimension;
+            }
+            for (u32 i = 0; i < in_a && a != 255; ++i) read_register(a + i);
+            for (u32 i = 0; i < in_b && b != 255; ++i) read_register(b + i);
+            // Without a second destination every channel goes from Rd up; with one, two (one packed
+            // register of half results) go to Rd and the rest to the second.
+            const u32 rd = bits(index, 16, 8), second = bits(index, 64, 8);
+            const u32 components = std::popcount(bits(index, 72, 4));
+            const u32 results = bits(index, 79, 1) ? (components + 1) / 2 : components;
+            const u32 in_rd = second == 255 ? results : bits(index, 79, 1) ? 1 : 2;
+            for (u32 i = 0; i < results; ++i) write_register(i < in_rd ? rd + i : second + i - in_rd);
         } else if ((family == 0x020 || family == 0x021 || family == 0x023) && form != 0) {
             // FMUL, FADD, FFMA.
             read_sources(family == 0x023);

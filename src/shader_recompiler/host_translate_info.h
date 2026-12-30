@@ -53,6 +53,12 @@ struct HostTranslateInfo {
     /// array of the table's entries (not OpenGL: its pipelines bind at most 64 textures; Vulkan
     /// only with nonuniform sampled image array indexing)
     bool support_handle_table_arrays{};
+    /// True when the driver may return the operand of a merge that its condition rules out
+    bool needs_merge_leftover_removal{};
+    /// True when compute programs should index one descriptor array of their storage buffers where
+    /// an access finds its buffer at run time (NVIDIA: a case per buffer at each access builds
+    /// slowly). Needs nonuniform storage buffer array indexing.
+    bool index_storage_buffer_array{};
 
     /// The properties that change which values translation reads from the environment, a bit
     /// each: those deciding a pass that reads values, or a pass that changes the program before

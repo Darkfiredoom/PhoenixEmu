@@ -125,12 +125,12 @@ add_library(shader_recompiler STATIC
     frontend/maxwell/translate/impl/integer_floating_point_conversion.cpp
     frontend/maxwell/translate/impl/integer_funnel_shift.cpp
     frontend/maxwell/translate/impl/integer_minimum_maximum.cpp
+    frontend/maxwell/translate/impl/integer_multiply.cpp
     frontend/maxwell/translate/impl/integer_popcount.cpp
     frontend/maxwell/translate/impl/integer_scaled_add.cpp
     frontend/maxwell/translate/impl/integer_set_predicate.cpp
     frontend/maxwell/translate/impl/integer_shift_left.cpp
     frontend/maxwell/translate/impl/integer_shift_right.cpp
-    frontend/maxwell/translate/impl/integer_multiply.cpp
     frontend/maxwell/translate/impl/integer_short_multiply_add.cpp
     frontend/maxwell/translate/impl/integer_to_integer_conversion.cpp
     frontend/maxwell/translate/impl/internal_stage_buffer_entry_read.cpp
@@ -189,6 +189,7 @@ add_library(shader_recompiler STATIC
     ir_opt/lower_fp16_to_fp32.cpp
     ir_opt/lower_fp64_to_fp32.cpp
     ir_opt/lower_int64_to_int32.cpp
+    ir_opt/merge_leftover_pass.cpp
     ir_opt/passes.h
     ir_opt/predicate_mask.h
     ir_opt/strongly_connected.h

@@ -77,7 +77,16 @@ add_executable(tests
     video_core/storage_buffer_pointer_tracking.cpp
     video_core/storage_write_extent.cpp
     video_core/storage_buffer_control_flow.cpp
+    video_core/cfg_program_bound.cpp
+    video_core/merge_leftover.cpp
+    video_core/shader_call_recursion.cpp
+    video_core/shader_goto_statement_limit.cpp
+    video_core/unreached_code.cpp
+    video_core/texture_handle_program_stack.cpp
+    video_core/header_system_inputs.cpp
+    video_core/tcs_builtin_outputs.cpp
     video_core/storage_buffer_shared_tracking.cpp
+    video_core/native_route_cbuf_declared.cpp
     core/nup_validation.cpp
     core/nx_archive.cpp
     frontend_common/nx_archive.cpp
@@ -96,6 +105,7 @@ add_executable(tests
     video_core/ampere_selevet_spills.cpp
     video_core/blit_dither.cpp
     video_core/maxwell_numeric.cpp
+    video_core/maxwell_shf.cpp
     video_core/maxwell_bitfield.cpp
     video_core/maxwell_permute_lod.cpp
     video_core/submission_policy.cpp
@@ -131,6 +141,7 @@ add_executable(tests
     video_core/nx2_written_pages.cpp
     video_core/command_snapshot_suspensions.cpp
     video_core/pending_maps.cpp
+    video_core/maxwell_entry_point.cpp
     video_core/maxwell_fast_method.cpp
     hid_core/sensor_info.cpp
     common/paged_scalar.cpp
@@ -142,6 +153,7 @@ add_executable(tests
     video_core/x8d24_conversion.cpp
     video_core/ampere_ported_half_compare.cpp
     video_core/ampere_geometry_capture.cpp
+    video_core/ampere_duskbloods_forms.cpp
     video_core/ampere_geometry_exit.cpp
     video_core/ampere_geometry_lowering.cpp
     video_core/ampere_ported_conversions.cpp

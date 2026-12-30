@@ -63,6 +63,8 @@ public:
 
     [[nodiscard]] u64 ReadInstruction(u32 address) final;
 
+    [[nodiscard]] u32 ProgramSizeLimit() const override;
+
     [[nodiscard]] u32 TranslateProgramAddress(u32 address) const override;
 
     [[nodiscard]] bool IsNativeProgram() const override;
@@ -89,6 +91,9 @@ public:
     [[nodiscard]] size_t CachedSizeBytes() const noexcept;
 
     [[nodiscard]] size_t ReadSizeBytes() const noexcept;
+
+    /// Whether every instruction read is within the largest program from the start address
+    [[nodiscard]] bool ReadInsideProgram() const noexcept;
 
     [[nodiscard]] size_t SourceSizeBytes() const noexcept {
         return native_source_size;
@@ -270,6 +275,8 @@ public:
     [[nodiscard]] size_t MemorySize() const;
 
     [[nodiscard]] u64 ReadInstruction(u32 address) override;
+
+    [[nodiscard]] u32 ProgramSizeLimit() const override;
 
     [[nodiscard]] u32 TranslateProgramAddress(u32 address) const override;
 

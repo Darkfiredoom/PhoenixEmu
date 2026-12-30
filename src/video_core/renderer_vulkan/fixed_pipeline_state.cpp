@@ -280,7 +280,9 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
         alpha_test_ref = 0;
     } else {
         const u32 packed_alpha_test = alpha_test_func.Value();
-        const f32 reference = Settings::IsGPULevelHigh()
+        // Adapted from ScarletNX src/nx/gpu/maxwell/draw_state.c: High keeps raw thresholds on
+        // Switch 1, while Fast and Switch 2 fades keep one pipeline per 8-bit alpha step.
+        const f32 reference = Settings::IsGPULevelHigh() && !Settings::CurrentProgramIsSwitch2()
                                   ? regs.alpha_test_ref
                                   : std::round(regs.alpha_test_ref * 255.0f) / 255.0f;
         alpha_test_ref = packed_alpha_test != PackComparisonOp(Maxwell::ComparisonOp::Never_GL) &&

@@ -6044,6 +6044,16 @@ void AccelerateDMA::MarkNativeLayout(GPUVAddr address, size_t size) {
 void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
     auto& regs = maxwell3d->regs;
     auto& flags = maxwell3d->dirty.flags;
+    // A pipeline change alone raises no flag, but alpha-to-coverage and alpha-to-one depend on it:
+    // compare the value this draw would record before the early return can skip them.
+    if (pipeline != nullptr) {
+        const auto& alpha = regs.anti_alias_alpha_control;
+        state_tracker.MarkChangedAlphaStates(
+            device.SupportsDynamicState3AlphaToCoverageEnable(),
+            pipeline->SupportsAlphaToCoverage() && alpha.alpha_to_coverage != 0,
+            device.SupportsDynamicState3AlphaToOneEnable(),
+            pipeline->SupportsAlphaToOne() && alpha.alpha_to_one != 0);
+    }
     if (device.IsExtDepthClampControlSupported() && pipeline) {
         const auto& viewport = regs.viewports[0];
         const auto [near_z, far_z] =
@@ -6145,8 +6155,8 @@ void RasterizerVulkan::UpdateDynamicStates(const GraphicsPipeline* pipeline) {
         UpdateLineRasterizationMode(regs);
         UpdateLineStippleEnable(regs);
         UpdateConservativeRasterizationMode(regs);
-        UpdateAlphaToCoverageEnable(regs);
-        UpdateAlphaToOneEnable(regs);
+        UpdateAlphaToCoverageEnable(regs, pipeline);
+        UpdateAlphaToOneEnable(regs, pipeline);
     }
 
     if (device.IsExtExtendedDynamicState3BlendingSupported()) {
@@ -6784,23 +6794,32 @@ void RasterizerVulkan::UpdateDepthClampEnable(Tegra::Engines::Maxwell3D::Regs& r
         [is_enabled](vk::CommandBuffer cmdbuf) { cmdbuf.SetDepthClampEnableEXT(is_enabled); });
 }
 
-void RasterizerVulkan::UpdateAlphaToCoverageEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
-    if (!state_tracker.TouchAlphaToCoverageEnable()) {
+void RasterizerVulkan::UpdateAlphaToCoverageEnable(Tegra::Engines::Maxwell3D::Regs& regs,
+                                                   const GraphicsPipeline* pipeline) {
+    // The value depends on the draw's pipeline as well as on the register, and is recorded only
+    // when it differs from the value last recorded. DrawTexture passes no pipeline: it only
+    // follows a register write, as before.
+    const bool written = state_tracker.TouchAlphaToCoverageEnable();
+    if (!device.SupportsDynamicState3AlphaToCoverageEnable() || (pipeline == nullptr && !written)) {
         return;
     }
-    if (!device.SupportsDynamicState3AlphaToCoverageEnable()) {
-        return;
-    }
-    GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
-    const bool enable = pipeline != nullptr && pipeline->SupportsAlphaToCoverage() &&
+    const GraphicsPipeline* const gp =
+        pipeline != nullptr ? pipeline : pipeline_cache.CurrentGraphicsPipeline();
+    const bool enable = gp != nullptr && gp->SupportsAlphaToCoverage() &&
                         regs.anti_alias_alpha_control.alpha_to_coverage != 0;
+    if (!state_tracker.ChangeAlphaToCoverage(enable)) {
+        return;
+    }
     scheduler.Record([enable](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetAlphaToCoverageEnableEXT(enable ? VK_TRUE : VK_FALSE);
     });
 }
 
-void RasterizerVulkan::UpdateAlphaToOneEnable(Tegra::Engines::Maxwell3D::Regs& regs) {
-    if (!state_tracker.TouchAlphaToOneEnable()) {
+void RasterizerVulkan::UpdateAlphaToOneEnable(Tegra::Engines::Maxwell3D::Regs& regs,
+                                              const GraphicsPipeline* pipeline) {
+    // As for alpha-to-coverage: compared with the value last recorded.
+    const bool written = state_tracker.TouchAlphaToOneEnable();
+    if (pipeline == nullptr && !written) {
         return;
     }
     if (!device.SupportsDynamicState3AlphaToOneEnable()) {
@@ -6811,9 +6830,13 @@ void RasterizerVulkan::UpdateAlphaToOneEnable(Tegra::Engines::Maxwell3D::Regs& r
         });
         return;
     }
-    GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
-    const bool enable = pipeline != nullptr && pipeline->SupportsAlphaToOne() &&
+    const GraphicsPipeline* const gp =
+        pipeline != nullptr ? pipeline : pipeline_cache.CurrentGraphicsPipeline();
+    const bool enable = gp != nullptr && gp->SupportsAlphaToOne() &&
                         regs.anti_alias_alpha_control.alpha_to_one != 0;
+    if (!state_tracker.ChangeAlphaToOne(enable)) {
+        return;
+    }
     scheduler.Record([enable](vk::CommandBuffer cmdbuf) {
         cmdbuf.SetAlphaToOneEnableEXT(enable ? VK_TRUE : VK_FALSE);
     });

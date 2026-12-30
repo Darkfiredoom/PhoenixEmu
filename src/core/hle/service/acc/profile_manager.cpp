@@ -625,6 +625,12 @@ void ProfileManager::WriteUserSaveFile() {
     is_save_needed = false;
 }
 
+void ProfileManager::ResetUserSaveFile()
+{
+    RemoveAllProfiles();
+    ParseUserSaveFile();
+}
+
 std::vector<UUID> ProfileManager::FindExistingProfileUUIDs()
 {
     std::vector<UUID> uuids;

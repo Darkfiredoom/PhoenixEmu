@@ -30,6 +30,9 @@ std::optional<Network::AddrInfo> LiteralAddrInfo(std::string_view host,
                                                  const std::optional<std::string>& service,
                                                  std::span<const u8> hints);
 
+// The address family a serialized hints struct asks for; AF_INET unless the hints say AF_INET6.
+Network::Domain HintsFamily(std::span<const u8> hints);
+
 class SFDNSRES final : public ServiceFramework<SFDNSRES> {
 public:
     explicit SFDNSRES(Core::System& system_);

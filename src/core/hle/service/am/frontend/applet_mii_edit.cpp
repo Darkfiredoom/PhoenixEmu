@@ -41,11 +41,6 @@ void MiiEdit::Initialize() {
              "Initializing MiiEdit Applet with MiiEditAppletVersion={} and MiiEditAppletMode={}",
              applet_input_common.version, applet_input_common.applet_mode);
 
-    const std::size_t versioned_size =
-        applet_input_data.size() > sizeof(MiiEditAppletInputCommon)
-            ? applet_input_data.size() - sizeof(MiiEditAppletInputCommon)
-            : 0;
-
     switch (applet_input_common.version) {
     case MiiEditAppletVersion::Version3:
         ASSERT(applet_input_data.size() ==

@@ -193,6 +193,8 @@ BugReportCard::BugReportCard(QWidget* window_) : QWidget(window_), window{window
     cancel = make(tr("Cancel"));
     still_happens = make(tr("Still happens"));
     see_reports = make(tr("See reports"));
+    ok = make(tr("OK"));
+    settings = make(tr("Change in Settings"));
     actions->addStretch();
     close = make(tr("Close"));
     root->addLayout(actions);
@@ -204,16 +206,23 @@ BugReportCard::BugReportCard(QWidget* window_) : QWidget(window_), window{window
     connect(cancel, &QPushButton::clicked, this, &BugReportCard::CancelRequested);
     connect(still_happens, &QPushButton::clicked, this, &BugReportCard::StillHappensRequested);
     connect(see_reports, &QPushButton::clicked, this, &BugReportCard::SeeReportsRequested);
+    connect(ok, &QPushButton::clicked, close, &QPushButton::click);
+    connect(settings, &QPushButton::clicked, this, [this] {
+        close->click();
+        emit SettingsRequested();
+    });
     connect(close, &QPushButton::clicked, this, [this] {
         if (kind == Kind::Fixed) {
             emit FixedClosed();
+        } else if (kind == Kind::Notice) {
+            emit NoticeRead();
         }
         Hide();
     });
 
     hide_timer.setSingleShot(true);
     connect(&hide_timer, &QTimer::timeout, this, [this] {
-        if (kind != Kind::Stuck && kind != Kind::Fixed) {
+        if (kind != Kind::Stuck && kind != Kind::Fixed && kind != Kind::Notice) {
             Hide();
         }
     });
@@ -256,6 +265,8 @@ void BugReportCard::Present(Kind next, const QString& title, const QString& text
     cancel->hide();
     still_happens->hide();
     see_reports->hide();
+    ok->hide();
+    settings->hide();
     close->hide();
     hide_timer.stop();
     adjustSize();
@@ -369,4 +380,20 @@ void BugReportCard::ShowThanks(const QString& body) {
 
 bool BugReportCard::IsAboutFixes() const {
     return kind == Kind::Fixed || kind == Kind::Thanks;
+}
+
+
+void BugReportCard::ShowNotice() {
+    Present(Kind::Notice, tr("Automatic reports now say more"),
+            tr("When something goes wrong, they now also say how much memory was used and left, and "
+               "the size of a request for more that was refused. If graphics can\u2019t start, "
+               "they also say the name of the error and the number of graphics cards. They are "
+               "still anonymous."),
+            {});
+    ok->show();
+    settings->show();
+}
+
+bool BugReportCard::IsNotice() const {
+    return kind == Kind::Notice;
 }

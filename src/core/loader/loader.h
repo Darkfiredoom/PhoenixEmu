@@ -26,6 +26,7 @@ class System;
 
 namespace FileSys {
 class NACP;
+class NSP;
 struct Patch;
 } // namespace FileSys
 
@@ -77,6 +78,11 @@ bool IsContainerType(FileType type);
  */
 bool IsBootableGameContainer(FileSys::VirtualFile file, FileType type = FileType::Unknown,
                              u64 program_id = 0, std::size_t program_index = 0);
+
+/// The NSP of a container file (NSP, NSZ, XCI or XCZ), or nothing when it can't be read.
+std::shared_ptr<FileSys::NSP> OpenContainerAsNsp(FileSys::VirtualFile file, FileType type,
+                                                 u64 program_id = 0,
+                                                 std::size_t program_index = 0);
 
 /**
  * The program id of the application in `file` when it is a Switch 2 title (its NPDM uses the

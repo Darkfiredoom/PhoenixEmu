@@ -30,6 +30,7 @@
 
 #if defined(__linux__)
 #include <sys/random.h>
+#include <sys/stat.h>
 #elif defined(__APPLE__)
 #include <sys/types.h>
 #include <sys/random.h>
@@ -70,6 +71,7 @@
 #include "common/free_region_manager.h"
 #include "common/host_memory.h"
 #include "common/logging.h"
+#include "common/memory_numbers.h"
 
 #if defined(__ANDROID__) && __ANDROID_API__ < 30
 #include <sys/syscall.h>
@@ -156,6 +158,8 @@ ReservedViews g_reserved_views;
 std::atomic<u64> g_committed_bytes{};  ///< Committed by HostMemory::Commit
 std::atomic<u64> g_net_commits{};      ///< Committed by ReservedPageHandler
 std::atomic<u64> g_first_net_offset{}; ///< Its first: backing offset, or virtual offset | 1 << 63
+std::atomic<u64> g_section_bytes{};          ///< In every fastmem section, committed or not
+std::atomic<u64> g_reserved_section_bytes{}; ///< In every reserved section
 
 /// The safety net of EDEN_NX2_SEC_RESERVE. Guest pages are committed when the kernel hands them
 /// out, not here, but a page some path touched without that would fault: dynarmic takes a fault in
@@ -313,6 +317,11 @@ public:
                      "kernel hands it out",
                      backing_size >> 20);
         }
+        g_section_bytes.fetch_add(backing_size, std::memory_order_relaxed);
+        if (reserved) {
+            g_reserved_section_bytes.fetch_add(backing_size, std::memory_order_relaxed);
+        }
+        counted = true;
         return true;
     }
 
@@ -365,6 +374,7 @@ public:
                                     "EDEN_NX2_SEC_RESERVE: committing chunk {:#x} bytes at {:#x} "
                                     "failed, error {}. Committed {:#x}/{:#x} bytes.",
                                     cur_len, cur, error, cur - offset, end - offset);
+                        MemoryNumbers::NoteRefusedGuest(end - cur);
                         break;
                     }
                 } else {
@@ -372,6 +382,7 @@ public:
                                  "EDEN_NX2_SEC_RESERVE: committing {:#x} bytes at {:#x} "
                                  "failed, error {}",
                                  cur_len, cur, error);
+                    MemoryNumbers::NoteRefusedGuest(end - cur);
                     break;
                 }
             }
@@ -474,10 +485,17 @@ public:
     u8* backing_base{};
     u8* virtual_base{};
     bool reserved{}; ///< EDEN_NX2_SEC_RESERVE: the section was created with SEC_RESERVE
+    bool counted{};  ///< In g_section_bytes
 
 private:
     /// Release all resources in the object
     void Release() {
+        if (std::exchange(counted, false)) {
+            g_section_bytes.fetch_sub(backing_size, std::memory_order_relaxed);
+            if (reserved) {
+                g_reserved_section_bytes.fetch_sub(backing_size, std::memory_order_relaxed);
+            }
+        }
         if (reserved) {
             g_reserved_views.active.store(false, std::memory_order_release);
         }
@@ -707,6 +725,12 @@ private:
 
 #ifndef MAP_NOCORE
 #define MAP_NOCORE 0
+#endif
+
+#ifdef __linux__
+namespace {
+std::atomic<int> g_guest_file{-1}; ///< The newest guest memory's memfd
+}
 #endif
 
 #if defined(ARCHITECTURE_arm64) && !defined(__APPLE__)
@@ -943,6 +967,9 @@ public:
             LOG_INFO(Common_Memory, "Fastmem maps {:#x} byte host pages whose guest pages are contiguous",
                      host_page_size);
         }
+#ifdef __linux__
+        g_guest_file.store(fd, std::memory_order_relaxed);
+#endif
         return true;
     }
 
@@ -1095,6 +1122,10 @@ private:
         }
 
         if (fd != -1) {
+#ifdef __linux__
+            int own = fd;
+            g_guest_file.compare_exchange_strong(own, -1, std::memory_order_relaxed);
+#endif
             int ret = close(fd);
             ASSERT_MSG(ret == 0, "close failed: {}", strerror(errno));
         }
@@ -1263,6 +1294,9 @@ HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
         backing_base = static_cast<u8*>(impl->Allocate(backing_size));
         virtual_base = nullptr;
         impl.reset();
+        if (backing_base == nullptr) {
+            MemoryNumbers::NoteRefusedGuest(backing_size);
+        }
     }
 #endif
 }
@@ -1627,6 +1661,25 @@ HostMemory::CommitStats HostMemory::GetCommitStats() {
     };
 #else
     return {};
+#endif
+}
+
+u64 HostMemory::SharedGuestBytes() noexcept {
+#ifdef _WIN32
+    const u64 all = g_section_bytes.load(std::memory_order_relaxed);
+    const u64 reserved =
+        (std::min)(all, g_reserved_section_bytes.load(std::memory_order_relaxed));
+    const u64 committed =
+        g_committed_bytes.load(std::memory_order_relaxed) +
+        g_net_commits.load(std::memory_order_relaxed) * (u64{1} << GranuleShift);
+    return all - reserved + (std::min)(reserved, committed);
+#elif defined(__linux__)
+    // The blocks of a file in memory are the pages it holds.
+    struct stat file;
+    const int fd = g_guest_file.load(std::memory_order_relaxed);
+    return fd >= 0 && fstat(fd, &file) == 0 ? static_cast<u64>(file.st_blocks) * 512 : 0;
+#else
+    return 0;
 #endif
 }
 

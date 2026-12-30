@@ -35,6 +35,7 @@
 #include <cstring>
 #endif
 
+#include "file_open_queue.h"
 #include "main_window.h"
 
 #ifdef _WIN32
@@ -230,10 +231,15 @@ int main(int argc, char* argv[]) {
     // generating shaders
     setlocale(LC_ALL, "C");
 
+    FileOpenQueue file_open_queue;
+    app.installEventFilter(&file_open_queue);
+
     MainWindow main_window{has_broken_vulkan};
     CrashReport::LogPrevious();
     // After settings have been loaded by GMainWindow, apply the filter
     main_window.show();
+    file_open_queue.SetTarget([&] { return main_window.CanOpenFile(); },
+                              [&](const QString& file) { main_window.OpenFile(file); });
 
     app.connect(&app, &QGuiApplication::applicationStateChanged, &main_window, &MainWindow::OnAppFocusStateChanged);
     return app.exec();

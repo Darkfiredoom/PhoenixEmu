@@ -26,10 +26,11 @@ namespace {
 
 struct MemoryError : std::runtime_error {
     MemoryError() : std::runtime_error{"no memory"} {
-        Common::CrashRecord::SetOutOfMemory(true);
+        Common::CrashRecord::SetOutOfMemory(Common::MemoryNumbers::Refused{
+            .memory = Common::MemoryNumbers::Refused::Memory::Graphics, .bytes = 0x4000000});
     }
     ~MemoryError() override {
-        Common::CrashRecord::SetOutOfMemory(false);
+        Common::CrashRecord::SetOutOfMemory(std::nullopt);
     }
 };
 
@@ -43,6 +44,9 @@ void Fail(std::string_view how) {
         throw std::runtime_error{"C:\\Users\\Name in an exception"};
     } else if (how == "memory") {
         throw MemoryError{};
+    } else if (how == "guest_memory") {
+        Common::MemoryNumbers::NoteRefusedGuest(0x30000);
+        std::abort();
     } else if (how == "recovered") {
         try {
             throw MemoryError{};

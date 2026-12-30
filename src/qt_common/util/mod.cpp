@@ -3,24 +3,25 @@
 
 #include <filesystem>
 #include <system_error>
-#include <JlCompress.h>
-#include "common/fs/path_util.h"
+#include <QCoreApplication>
+#include "common/fs/fs_util.h"
+#include "common/fs/host_path.h"
 #include "frontend_common/mod_manager.h"
+#include "compress.h"
 #include "mod.h"
 #include "qt_common/abstract/frontend.h"
 
 namespace QtCommon::Mod {
-static bool IsSafeModFolderName(const std::u16string& name) {
-#ifdef _WIN32
-    constexpr std::u16string_view forbidden = u"/\\:";
-#else
-    constexpr std::u16string_view forbidden = u"/\\";
-#endif
-    return !name.empty() && name != u"." && name != u".." &&
-           name.find_first_of(forbidden) == std::u16string::npos;
-}
 
-static QStringList GetModFoldersImpl(const QString& root, const QString& fallbackName) {
+namespace {
+// lupdate and the language files have this file's tr() calls under "QtCommon::Mod":
+// translate them there.
+QString tr(const char* text) {
+    return QCoreApplication::translate("QtCommon::Mod", text);
+}
+} // namespace
+static QStringList GetModFoldersImpl(const QString& root, const QString& fallbackName,
+                                     QString& install_name) {
     namespace fs = std::filesystem;
 
     const auto std_root = root.toStdString();
@@ -55,19 +56,23 @@ static QStringList GetModFoldersImpl(const QString& root, const QString& fallbac
         else
             default_name = root.split(QLatin1Char('/')).last();
 
-        QString name = QtCommon::Frontend::GetTextInput(
-            tr("Mod Name"), tr("What should this mod be called?"), default_name);
+        const QString name =
+            QtCommon::Frontend::GetTextInput(tr("Mod Name"), tr("What should this mod be called?"),
+                                             default_name)
+                .trimmed();
 
         if (name.isEmpty())
             return {};
 
-        const auto mod_name = name.toStdU16String();
-        if (!IsSafeModFolderName(mod_name)) {
+        // The name becomes the name of a folder, here and where the mod is installed.
+        if (!FrontendCommon::IsModName(name.toStdString())) {
             QtCommon::Frontend::Critical(
-                tr("Mod Install Failed"),
-                tr("Mod name %1 cannot be used as a folder name.").arg(name));
+                tr("Mod Name"),
+                tr("A mod's name becomes the name of its folder, so it cannot be . or .., contain "
+                   "/ or \\, or, on Windows, contain : or end with a period."));
             return {};
         }
+        install_name = name;
 
         // if std_path is empty, frontend_common could not determine mod type and/or name.
         // so we have to prompt the user and set up the structure ourselves
@@ -104,10 +109,11 @@ static QStringList GetModFoldersImpl(const QString& root, const QString& fallbac
             }
 
             // now make a temp directory...
-            const auto mod_dir = fs::temp_directory_path() / "eden" / "mod" / mod_name;
-            const auto tmp = mod_dir / to_make;
+            const auto mod_dir = fs::temp_directory_path() / "eden" / "mod" / name.toStdU16String();
+            const auto native_dir = Common::FS::NativePath(mod_dir, Common::FS::PathUsage::Tree);
+            const auto tmp = native_dir / to_make;
             std::error_code ec;
-            fs::remove_all(mod_dir, ec);
+            fs::remove_all(native_dir, ec);
             if (!fs::create_directories(tmp, ec)) {
                 LOG_ERROR(Frontend, "Failed to create temporary directory {}",
                           Common::FS::PathToUTF8String(tmp));
@@ -117,36 +123,25 @@ static QStringList GetModFoldersImpl(const QString& root, const QString& fallbac
             std_path = mod_dir;
 
             // ... and copy everything from the root to the temp dir
-            for (const auto& entry : fs::directory_iterator(fs::path{root.toStdU16String()})) {
+            const auto source = Common::FS::NativePath(fs::path{root.toStdU16String()},
+                                                       Common::FS::PathUsage::Tree);
+            for (const auto& entry : fs::directory_iterator(source)) {
                 const auto target = tmp / entry.path().filename();
 
                 fs::copy(entry.path(), target,
                          fs::copy_options::recursive | fs::copy_options::overwrite_existing);
             }
-        } else {
-            // Rename the existing mod folder.
-            const auto new_path = std_path.parent_path() / mod_name;
-            if (new_path != std_path) {
-                std::error_code exists_ec;
-                if (fs::exists(fs::symlink_status(new_path, exists_ec))) {
-                    QtCommon::Frontend::Critical(
-                        tr("Mod Install Failed"),
-                        tr("A folder named %1 already exists.\nRename or remove it and try again.")
-                            .arg(QString::fromStdU16String(new_path.filename().u16string())));
-                    return {};
-                }
-                fs::rename(std_path, new_path);
-            }
-            std_path = new_path;
         }
 
         return {QString::fromStdU16String(std_path.u16string())};
     }
 }
 
-QStringList GetModFolders(const QString& root, const QString& fallbackName) {
+// The folder scan copies and renames on disk, and any failure there threw the exception out
+// of a Qt slot. Report it like the other mod install failures instead.
+QStringList GetModFolders(const QString& root, const QString& fallbackName, QString& install_name) {
     try {
-        return GetModFoldersImpl(root, fallbackName);
+        return GetModFoldersImpl(root, fallbackName, install_name);
     } catch (const std::filesystem::filesystem_error& exception) {
         QtCommon::Frontend::Critical(tr("Mod Install Failed"),
                                      tr("Could not read the mod folder.\n%1")
@@ -164,19 +159,20 @@ static const QString ExtractModImpl(const QString& path) {
     if (!fs::create_directories(tmp, ec)) {
         QtCommon::Frontend::Critical(tr("Mod Extract Failed"),
                                     tr("Failed to create temporary directory %1")
-                                        .arg(QString::fromStdU16String(tmp.u16string())));
+                                        .arg(QString::fromStdString(tmp.string())));
         return QString();
     }
 
-    QString qCacheDir = QString::fromStdU16String(tmp.u16string());
+    QString qCacheDir = QString::fromStdString(tmp.string());
 
-    QFile zip{path};
-
-    // TODO(crueter): use QtCompress
-    QStringList result = JlCompress::extractDir(&zip, qCacheDir);
+    // The in-tree extractor refuses symlinks and writes that leave the target folder.
+    QStringList result = Compress::extractDir(
+        path, qCacheDir, [](std::size_t, std::size_t) { return true; });
     if (result.isEmpty()) {
         QtCommon::Frontend::Critical(tr("Mod Extract Failed"),
-                                     tr("Zip file %1 is empty").arg(path));
+                                     tr("Could not unpack %1.\nIt may be empty or damaged, or "
+                                        "contain links that lead outside its folder.")
+                                         .arg(path));
         return QString();
     }
 

@@ -553,7 +553,7 @@ void SaveRecoveryDialog::Run(QWidget* parent) {
                 QMessageBox::Ok | QMessageBox::Cancel, &dialog);
             confirm.setDefaultButton(QMessageBox::Cancel);
             return confirm.exec() == QMessageBox::Ok &&
-                   MoveSaves(&dialog, *source.summary, Recovery::Action::Backup);
+                   MoveSaves(&dialog, Recovery::Inspect(source.path), Recovery::Action::Backup);
         });
     });
     if (dialog.exec() == QDialog::Rejected) {

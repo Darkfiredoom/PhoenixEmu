@@ -108,6 +108,9 @@ public:
     void WaitWorker();
 
     void MarkFrameEnd(u64 frame);
+    /// Asks for one GPU busy-time sample of a coming frame, for bug reports.
+    void RequestGpuBusySample();
+    [[nodiscard]] bool WantsGpuSample() const noexcept;
     void TraceGraphicsPipeline(const std::array<u64, 6>& hashes);
     void TraceComputePipeline(u64 hash);
     /// Worker thread, inside a recorded command: timestamps one draw or dispatch of a sampled
@@ -628,6 +631,7 @@ private:
     bool trace_gpu_sampling{};
     bool trace_gpu_pending{};
     bool trace_gpu_failed{};
+    std::atomic<bool> gpu_sample_requested{};
 
     /// TEST: EDEN_NX2_READ_TRACE
     std::unique_ptr<ReadTraceState> read_trace;

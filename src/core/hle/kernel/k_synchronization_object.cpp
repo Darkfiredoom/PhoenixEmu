@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <span>
+
 #include "common/assert.h"
 #include "common/common_types.h"
 #include "common/scratch_buffer.h"
@@ -58,6 +60,10 @@ public:
 
         // Invoke the base cancel wait handler.
         KThreadQueue::CancelWait(kernel, waiting_thread, wait_result, cancel_timer_task);
+    }
+
+    std::span<KSynchronizationObject* const> GetObjectsForDebugging() const override {
+        return {m_objects, static_cast<size_t>(m_count)};
     }
 
 private:

@@ -500,6 +500,11 @@ void BugBundle::Capture(const std::atomic<bool>& stop) {
     for (;;) {
         if (const auto finished = VideoCore::Nx2Debug::WaitCapture(id, 250ms)) {
             frame_error = finished->error;
+            if (options.trigger == "ui" && report["state"] == "running" &&
+                !frame_times["gpu_load"].is_object()) {
+                frame_times["gpu_load"] = SampleGpuLoadAfterReport(
+                    now_ns, stop, [&] { system.GPU().Renderer().RequestGpuBusySample(); });
+            }
             return;
         }
         const auto waited = std::chrono::steady_clock::now() - requested;
@@ -745,6 +750,9 @@ BugBundle::Result BugBundle::Write(std::string_view description, std::optional<u
                              {"p99_ms", frame_times.value("p99_ms", 0.0)},
                              {"stutters", frame_times.value("stutters", 0)},
                              {"gpu_load_percent", load.is_object() ? load["percent"] : load}};
+    if (load.is_object()) {
+        report["frame_times"]["gpu_load_window"] = load["window"];
+    }
     report["size_limit"] = limit;
     report["incomplete"] = incomplete;
     report["dropped"] = std::move(dropped);

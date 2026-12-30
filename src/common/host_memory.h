@@ -105,6 +105,10 @@ public:
     };
     [[nodiscard]] static CommitStats GetCommitStats();
 
+    /// Guest memory in this process that the system doesn't count as private: what is committed on
+    /// Windows and in use on Linux. 0 elsewhere. Safe in a crash handler.
+    [[nodiscard]] static u64 SharedGuestBytes() noexcept;
+
     /// True when no byte of backing [offset, offset + length) was ever written or was punched out
     /// since (a hole of the memfd): it reads as zeros. False when unknown (not Linux, no memfd).
     [[nodiscard]] bool IsHole(size_t offset, size_t length) const;

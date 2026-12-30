@@ -81,6 +81,7 @@ add_library(
     fs/fs_types.h
     fs/fs_util.cpp
     fs/fs_util.h
+    fs/host_path.h
     fs/path_util.cpp
     fs/path_util.h
     hash.h
@@ -100,6 +101,8 @@ add_library(
     math_util.h
     memory_detect.cpp
     memory_detect.h
+    memory_numbers.cpp
+    memory_numbers.h
     multi_level_page_table.cpp
     multi_level_page_table.h
     overflow.h

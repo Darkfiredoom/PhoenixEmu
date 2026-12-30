@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #include "video_core/textures/decoders.h"
+#include "video_core/video_core.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_debug_callback.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -147,6 +148,7 @@ VkSurfaceFormatKHR ChooseOutputFormat(const vk::PhysicalDevice& physical, VkSurf
 
 Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld, VkSurfaceKHR surface) {
     const std::vector<VkPhysicalDevice> devices = instance.EnumeratePhysicalDevices();
+    VideoCore::g_start_failure.graphics_cards = static_cast<u32>(devices.size());
     if (devices.empty()) {
         LOG_ERROR(Render_Vulkan, "No Vulkan devices found!");
         throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
@@ -297,6 +299,7 @@ try
     Report();
 } catch (const vk::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "Vulkan initialization failed with error: {}", exception.what());
+    VideoCore::g_start_failure.vulkan_error = exception.what();
     throw std::runtime_error{fmt::format("Vulkan initialization error {}", exception.what())};
 }
 
@@ -425,7 +428,7 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     }
 #endif
 
-    if (trace) {
+    if (trace || scheduler.WantsGpuSample()) {
         scheduler.MarkFrameEnd(++trace_frame);
     }
     scheduler.Flush(*frame->render_ready);
@@ -599,11 +602,22 @@ void RendererVulkan::RenderScreenshot(std::span<const Tegra::FramebufferConfig> 
     const auto& layout{renderer_settings.screenshot_framebuffer_layout};
     const auto dst_buffer = RenderToBuffer(screenshot_layers, layout, VK_FORMAT_B8G8R8A8_UNORM,
                                            layout.width * layout.height * 4);
+    if (!dst_buffer || !renderer_settings.screenshot_bits) {
+        if (renderer_settings.screenshot_failed_callback) {
+            renderer_settings.screenshot_failed_callback();
+        }
+        renderer_settings.screenshot_requested = false;
+        return;
+    }
 
     std::memcpy(renderer_settings.screenshot_bits, dst_buffer.Mapped().data(),
                 dst_buffer.Mapped().size());
     renderer_settings.screenshot_complete_callback(false);
     renderer_settings.screenshot_requested = false;
+}
+
+void RendererVulkan::RequestGpuBusySample() {
+    scheduler.RequestGpuBusySample();
 }
 
 std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {

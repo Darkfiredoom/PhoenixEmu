@@ -721,6 +721,7 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
 void GameListWorker::run() {
     const auto started = std::chrono::steady_clock::now();
     watch_list.clear();
+    QStringList missing_paths;
     FileSys::ManualContentProvider previous;
     provider->SwapEntries(previous);
 
@@ -747,6 +748,8 @@ void GameListWorker::run() {
             const QString qpath = QString::fromStdString(game_dir.path);
             if (QDir(qpath).exists()) {
                 watch_list.append(qpath);
+            } else {
+                missing_paths.append(qpath);
             }
 
             game_list_dir = new GameListDir(game_dir);
@@ -786,6 +789,8 @@ void GameListWorker::run() {
              std::chrono::duration_cast<std::chrono::milliseconds>(
                  std::chrono::steady_clock::now() - started).count(),
              watch_list.size(), stop_requested.load());
-    RecordEvent([this](GameListModel* model) { model->DonePopulating(watch_list); });
+    RecordEvent([this, missing = std::move(missing_paths)](GameListModel* model) {
+        model->DonePopulating(watch_list, missing);
+    });
     processing_completed.Set();
 }

@@ -90,6 +90,11 @@ private:
  */
 std::vector<std::string> ListSDLSinkDevices(bool capture);
 
+
+
+/// Opens the SDL audio subsystem and returns a playback device ID, or zero on failure.
+u32 GetSDLPlaybackDevice(const std::string& device_name);
+
 // REVERSION - function GetSDLLatency() reintroduced from EA-3833 - DIABLO 3 FIX
 /**
  * Get the reported latency for this sink.

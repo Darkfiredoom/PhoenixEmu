@@ -22,6 +22,7 @@
 
 #include "common/assert.h"
 #include "common/crash_record.h"
+#include "common/memory_numbers.h"
 #include "common/fs/fs.h"
 #include "common/fs/path_util.h"
 #include "common/literals.h"
@@ -984,6 +985,7 @@ Device::~Device() {
     }
     vk::ImageRecycler::Clear(allocator);
     vmaDestroyAllocator(allocator);
+    Common::MemoryNumbers::ForgetGraphics();
 }
 
 VmaPool Device::GetSeparatePool(SeparatePool kind, u32 memory_type) const {
@@ -2230,6 +2232,9 @@ u64 Device::QueryDeviceMemoryUsage() const {
     u64 result{};
     for (const size_t heap : valid_heap_memory) {
         result += AllocatedUsage(budget.heapUsage[heap], heap_budgets[heap]);
+    }
+    if (extensions.memory_budget) {
+        Common::MemoryNumbers::NoteGraphics(result, GetDeviceMemoryBudget());
     }
     return result;
 }

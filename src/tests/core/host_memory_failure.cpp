@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/cpu_features.h"
+#include "common/memory_numbers.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/device_memory.h"
@@ -36,6 +37,7 @@ TEST_CASE("System rejects missing guest memory before kernel initialization and 
         Common::g_wall_clock.SetGuestCNTFRQ(previous_frequency);
     };
     Common::HostMemoryTestAccess allocations;
+    Common::MemoryNumbers::ForgetRefused();
     Core::System system;
     SECTION("Initial allocation fails") {
         REQUIRE_FALSE(system.Initialize());
@@ -53,6 +55,10 @@ TEST_CASE("System rejects missing guest memory before kernel initialization and 
     params.launch_type = Service::AM::LaunchType::ApplicationInitiated;
     CHECK(system.Load(window, "", params) == Core::SystemResultStatus::ErrorMemoryAllocation);
     CHECK_FALSE(system.IsPoweredOn());
+    const auto refusal = Common::MemoryNumbers::LastRefusal();
+    REQUIRE(refusal);
+    CHECK(refusal->refused_pc == u64{0x10000});
+    CHECK_FALSE(refusal->refused_graphics);
     CHECK(allocations.FallbackAttempts() == 2);
     CHECK(system.Load(window, "", params) == Core::SystemResultStatus::ErrorMemoryAllocation);
     CHECK(allocations.FallbackAttempts() == 3);

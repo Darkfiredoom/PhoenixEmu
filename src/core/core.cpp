@@ -15,6 +15,7 @@
 #include "audio_core/audio_core.h"
 #include "common/fs/fs.h"
 #include "common/logging.h"
+#include "common/memory_numbers.h"
 #include "common/nx2_activity.h"
 #include "common/nx2_sampler.h"
 #include "common/adpf.h"
@@ -312,8 +313,20 @@ struct System::Impl {
         debugger.emplace(system, port);
     }
 
+    /// The memory numbers for the report, when nothing says which request was refused.
+    static void NoteMemoryFailure() {
+        if (!Common::MemoryNumbers::LastRefusal()) {
+            Common::MemoryNumbers::NoteRefused({});
+        }
+    }
+
     SystemResultStatus InitializeKernel(System& system) {
         LOG_DEBUG(Core, "initialized OK");
+
+        if (shutdown_failed) {
+            LOG_CRITICAL(Core, "The last game was not shut down completely");
+            return SystemResultStatus::ErrorUnknown;
+        }
 
         // ShutdownMainProcess releases it after a Switch 2 game; create it before the check below
         // so an empty slot alone does not rerun the full Initialize. Made through
@@ -323,6 +336,7 @@ struct System::Impl {
             AllocateDeviceMemory();
             if (!device_memory) {
                 LOG_CRITICAL(Core, "Not enough host memory to start the guest kernel");
+                NoteMemoryFailure();
                 return SystemResultStatus::ErrorMemoryAllocation;
             }
         }
@@ -331,10 +345,12 @@ struct System::Impl {
         ReinitializeIfNecessary(system);
         if (!device_memory) {
             LOG_CRITICAL(Core, "Not enough host memory to start the guest kernel");
+            NoteMemoryFailure();
             return SystemResultStatus::ErrorMemoryAllocation;
         }
         if (const auto result = kernel.Initialize(); result.IsFailure()) {
             LOG_CRITICAL(Core, "Failed to initialize guest kernel: {:#x}", result.raw);
+            NoteMemoryFailure();
             return SystemResultStatus::ErrorMemoryAllocation;
         }
         return SystemResultStatus::Success;
@@ -540,6 +556,12 @@ struct System::Impl {
         return SystemResultStatus::Success;
     }
 
+    void NoteLoadFailed(SystemResultStatus result) {
+        Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::None);
+        Common::Nx2Activity::AddEvent(
+            fmt::format("Loading failed: result {}", static_cast<u32>(result)));
+    }
+
     void ShutdownMainProcess() {
         // Waits for a call in progress (it opens the RomFS, a quick step).
         VideoCommon::Nx2Precompile::SetGameFiles(0, {});
@@ -693,6 +715,7 @@ struct System::Impl {
     std::optional<Core::PerfStats> perf_stats;
     std::optional<Tegra::Host1x::Host1x> host1x_core;
     std::optional<Core::DeviceMemory> device_memory;
+    bool shutdown_failed{}; ///< The last shutdown threw partway. Only a restart of PhoenixEmu helps.
     std::optional<AudioCore::AudioCore> audio_core;
     std::optional<Memory::CheatEngine> cheat_engine;
     std::optional<Tools::Freezer> memory_freezer;
@@ -814,10 +837,37 @@ SystemResultStatus System::Load(Frontend::EmuWindow& emu_window, const std::stri
                                 Service::AM::FrontendAppletParameters& params) {
     const auto result = impl->Load(*this, emu_window, filepath, params);
     if (result != SystemResultStatus::Success) {
-        Common::Nx2Activity::SetPhase(Common::Nx2Activity::Phase::None);
-        Common::Nx2Activity::AddEvent(
-            fmt::format("Loading failed: result {}", static_cast<u32>(result)));
+        impl->NoteLoadFailed(result);
     }
+    return result;
+}
+
+SystemResultStatus System::TryLoad(Frontend::EmuWindow& emu_window, const std::string& filepath,
+                                   Service::AM::FrontendAppletParameters& params) {
+    auto result = SystemResultStatus::ErrorUnknown;
+    try {
+        return Load(emu_window, filepath, params);
+    } catch (const std::bad_alloc& exception) {
+        LOG_CRITICAL(Core, "Loading ran out of memory: {}", exception.what());
+        result = SystemResultStatus::ErrorMemoryAllocation;
+    } catch (const std::exception& exception) {
+        LOG_CRITICAL(Core, "Loading stopped on an exception: {}", exception.what());
+    } catch (...) {
+        LOG_CRITICAL(Core, "Loading stopped on an unknown exception");
+    }
+    if (impl->kernel.GetSystemResourceLimit() != nullptr || IsPoweredOn()) {
+        try {
+            ShutdownMainProcess();
+        } catch (const std::exception& exception) {
+            impl->shutdown_failed = true;
+            LOG_CRITICAL(Core, "Shutting down after the failed load failed too: {}",
+                         exception.what());
+        } catch (...) {
+            impl->shutdown_failed = true;
+            LOG_CRITICAL(Core, "Shutting down after the failed load failed too");
+        }
+    }
+    impl->NoteLoadFailed(result);
     return result;
 }
 

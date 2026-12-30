@@ -88,6 +88,10 @@ public:
     void ShowFixed(const QString& title, const QString& body);
     void ShowThanks(const QString& body);
     bool IsAboutFixes() const;
+    /// Tells a player who said yes earlier that reports now have memory and graphics numbers. Stays
+    /// until the player closes it.
+    void ShowNotice();
+    bool IsNotice() const;
 
 signals:
     void CancelRequested();
@@ -98,6 +102,8 @@ signals:
     void FixedClosed();
     void StillHappensRequested();
     void SeeReportsRequested();
+    void NoticeRead();
+    void SettingsRequested();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -117,6 +123,7 @@ private:
         MovesAgain,
         Fixed,
         Thanks,
+        Notice,
     };
 
     void Present(Kind kind, const QString& title, const QString& text, const QString& id);
@@ -135,6 +142,8 @@ private:
     QPushButton* cancel{};
     QPushButton* still_happens{};
     QPushButton* see_reports{};
+    QPushButton* ok{};
+    QPushButton* settings{};
     QPushButton* close{};
     QTimer hide_timer;
 };

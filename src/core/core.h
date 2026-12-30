@@ -230,6 +230,11 @@ public:
                                           const std::string& filepath,
                                           Service::AM::FrontendAppletParameters& params);
 
+    /// Load, but an exception is logged and becomes an error. The next game can still start.
+    [[nodiscard]] SystemResultStatus TryLoad(Frontend::EmuWindow& emu_window,
+                                             const std::string& filepath,
+                                             Service::AM::FrontendAppletParameters& params);
+
     /**
      * Indicates if the emulated system is powered on (all subsystems initialized and able to run an
      * application).

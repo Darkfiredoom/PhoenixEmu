@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include "common/logging.h"
 #include "common/assert.h"
 #include "input_common/input_engine.h"
@@ -517,6 +518,13 @@ int InputEngine::SetCallback(InputIdentifier input_identifier) {
     ++last_callback_key;
     callback_list.insert_or_assign(last_callback_key, std::move(input_identifier));
     return last_callback_key;
+}
+
+bool InputEngine::IsButtonBound(const PadIdentifier& identifier, int button) const {
+    std::scoped_lock lock{mutex_callback};
+    return std::ranges::any_of(callback_list, [&](const auto& entry) {
+        return IsInputIdentifierEqual(entry.second, identifier, EngineInputType::Button, button);
+    });
 }
 
 void InputEngine::SetMappingCallback(MappingCallback callback) {

@@ -189,6 +189,8 @@ struct Values {
     Setting<bool> enable_screenshot_save_as{linkage, true, "enable_screenshot_save_as",
                                             Category::Screenshots};
     Setting<u32> screenshot_height{linkage, 0, "screenshot_height", Category::Screenshots};
+    Setting<bool> screenshot_flash{linkage, false, "screenshot_flash", Category::Screenshots};
+    Setting<bool> screenshot_sound{linkage, false, "screenshot_sound", Category::Screenshots};
 
     std::string roms_path;
     std::string game_dir_deprecated;
@@ -353,6 +355,10 @@ struct Values {
     // Bug reports (appended so existing offsets stay the same)
     Setting<bool> automatic_reports{linkage, false, "automatic_reports", Category::Ui};
     Setting<bool> automatic_reports_asked{linkage, false, "automatic_reports_asked", Category::Ui};
+    /// Whether the player was told that they have memory and graphics numbers.
+    /// Whether the player was told that they have memory and graphics numbers.
+    Setting<bool> automatic_reports_numbers_told{linkage, false, "automatic_reports_numbers_told",
+                                                 Category::Ui};
 };
 
 extern Values values;

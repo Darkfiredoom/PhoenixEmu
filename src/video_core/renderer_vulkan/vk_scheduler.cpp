@@ -574,6 +574,15 @@ void Scheduler::MarkFrameEnd(u64 frame) {
     });
 }
 
+void Scheduler::RequestGpuBusySample() {
+    gpu_sample_requested.store(true, std::memory_order_relaxed);
+}
+
+bool Scheduler::WantsGpuSample() const noexcept {
+    return gpu_sample_requested.load(std::memory_order_relaxed) || trace_gpu_sampling ||
+           trace_gpu_pending;
+}
+
 void Scheduler::DispatchWork() {
     if (VideoCommon::GpuSplit::check_owner) [[unlikely]] {
         VideoCommon::GpuSplit::CheckOwner("Scheduler::DispatchWork");
@@ -1371,8 +1380,10 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
                 trace_gpu_sampling = false;
                 trace_sample_end_ns = trace_frame_end_ns;
             }
+            const bool requested =
+                gpu_sample_requested.exchange(false, std::memory_order_relaxed);
             if (trace_query_pool && !trace_gpu_failed && !trace_gpu_pending &&
-                trace_gpu_rate.Ready(std::chrono::steady_clock::now())) {
+                (requested || trace_gpu_rate.Ready(std::chrono::steady_clock::now()))) {
                 trace_sample_frame = trace_frame_end + 1;
                 trace_sample_begin_ns = trace_frame_end_ns;
                 trace_gpu_sampling = true;

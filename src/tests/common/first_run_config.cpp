@@ -85,7 +85,7 @@ public:
 };
 
 std::string ReadText(const std::filesystem::path& path) {
-    std::ifstream file{path, std::ios::binary};
+    std::ifstream file{path};
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 

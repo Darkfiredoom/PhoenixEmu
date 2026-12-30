@@ -220,15 +220,8 @@ std::optional<u64> FindSwitch2Program(FileSys::VirtualFile file, u64 program_id,
         if (nup.GetStatus() != ResultStatus::Success) {
             return std::nullopt;
         }
-        const auto base = nup.FindBasePackage();
-        const auto update = nup.FindBestUpdatePackage();
-        std::optional<std::size_t> program;
-        if (update && nup.GetExeFSDir(*update) != nullptr) {
-            program = update;
-        } else if (base && nup.GetExeFSDir(*base) != nullptr) {
-            program = base;
-        }
-        const auto exefs = program ? nup.GetExeFSDir(*program) : nullptr;
+        const auto program = nup.SelectProgram();
+        const auto exefs = program ? program->exefs : nullptr;
         const auto npdm = exefs != nullptr ? exefs->GetFile("main.npdm") : nullptr;
         return Switch2ProgramId(metadata, npdm);
     }

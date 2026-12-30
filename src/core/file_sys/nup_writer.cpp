@@ -147,6 +147,7 @@ std::optional<u64> ParseDecimal(const std::string& name) {
 
 u64 ReadLooseProgramId(const fs::path& exefs, bool native_only = false);
 fs::path FindEditionProgram(const fs::path& update, u64 base_id);
+fs::path LaunchProgramDir(const fs::path& storage);
 
 // The exefs folder a dump boots from: the newest updates/<version>, else base, else the root.
 // Each must hold main, main.npdm and a romfs folder next to it or under base.
@@ -173,6 +174,9 @@ bool HasBootableExeFS(const fs::path& root) {
                         ReadLooseProgramId(FindDirectory(base.empty() ? root : base, "exefs"));
                 }
                 candidate = FindDirectory(FindEditionProgram(entry.path(), *base_id), "exefs");
+                if (!bootable(candidate)) {
+                    candidate = FindDirectory(LaunchProgramDir(entry.path()), "exefs");
+                }
             }
             if (bootable(candidate) && (!best_version || *version > *best_version)) {
                 best_version = version;
@@ -183,6 +187,9 @@ bool HasBootableExeFS(const fs::path& root) {
     }
     if (exefs.empty()) {
         exefs = FindDirectory(base, "exefs");
+        if (!bootable(exefs)) {
+            exefs = FindDirectory(LaunchProgramDir(base), "exefs");
+        }
     }
     if (exefs.empty()) {
         exefs = FindDirectory(root, "exefs");
@@ -321,6 +328,37 @@ std::vector<fs::path> ProgramDirs(const fs::path& storage) {
         dirs.push_back(std::move(dir));
     }
     return dirs;
+}
+
+std::optional<u64> ProgramDirTitleId(const fs::path& dir) {
+    const auto exefs = FindDirectory(dir, "exefs");
+    auto npdm = exefs.empty() ? fs::path{} : exefs / "main.npdm";
+    if (!IsFile(npdm)) {
+        npdm = dir / "main.npdm";
+    }
+    if (dir.empty() || !IsFile(npdm)) {
+        return std::nullopt;
+    }
+    return FindRawNpdmProgramId(ReadWholeFile(npdm));
+}
+
+bool IsSwitch2TitleId(u64 title_id) {
+    return (title_id >> 56) == 0x04;
+}
+
+// The folder a storage boots from: the storage itself, or in a multi-program storage the Switch
+// 2 program (a Switch 2 Edition is a later program of its application), else the first.
+fs::path LaunchProgramDir(const fs::path& storage) {
+    const auto dirs = ProgramDirs(storage);
+    if (dirs.empty()) {
+        return storage;
+    }
+    for (const auto& dir : dirs) {
+        if (const auto id = ProgramDirTitleId(dir); id && IsSwitch2TitleId(*id)) {
+            return dir;
+        }
+    }
+    return dirs.front();
 }
 
 void PutLE(std::vector<u8>& buffer, size_t offset, u64 value, size_t bytes) {
@@ -1730,7 +1768,7 @@ Metadata ProbeMetadata(const fs::path& dump_root) {
         }
     }
     std::ranges::sort(update_dirs, std::greater<>{});
-    const fs::path base_dir = !base.empty() ? base : dump_root;
+    const fs::path base_dir = !base.empty() ? LaunchProgramDir(base) : LaunchProgramDir(dump_root);
     const auto base_id = ReadLooseProgramId(FindDirectory(base_dir, "exefs"));
 
     Metadata result;
@@ -1739,6 +1777,11 @@ Metadata ProbeMetadata(const fs::path& dump_root) {
         if (!loader) {
             if (const auto edition = FindEditionProgram(dir, base_id); !edition.empty()) {
                 loader = OpenLoader(vfs, edition);
+            }
+        }
+        if (!loader) {
+            if (const auto launch = LaunchProgramDir(dir); launch != dir) {
+                loader = OpenLoader(vfs, launch);
             }
         }
         if (!loader) {

@@ -395,6 +395,15 @@ struct System::Impl {
             return SystemResultStatus::ErrorKernelBusy;
         }
 
+        if (kernel_stayed_up) {
+            if (!kernel.FinishShutdown()) {
+                LOG_CRITICAL(Core, "The last game's kernel is still in use");
+                return SystemResultStatus::ErrorKernelBusy;
+            }
+            kernel_stayed_up = false;
+            device_memory.reset();
+        }
+
         // ShutdownMainProcess releases it after a Switch 2 game; create it before the check below
         // so an empty slot alone does not rerun the full Initialize. Made through
         // AllocateDeviceMemory: a bare emplace kept an allocation that failed, and the kernel then
@@ -760,16 +769,24 @@ struct System::Impl {
             host1x_core->StopDevices();
         }
         const bool guest_cores_started = cpu_manager.GuestCoresStarted();
+        if (service_manager && !guest_cores_started) {
+            // Services on host threads that still wait for one on the guest cores give up (after
+            // a close during the boot shader load, the guest cores never started).
+            service_manager->Close();
+        }
         if (guest_cores_started) {
             kernel.WaitForStartingServices();
             // AM may just have started the game.
             kernel.SuspendEmulation(true);
         }
-        if (services && guest_cores_started) {
-            // Stop the servers first so the services on the guest cores return, then wait for them
-            // before the host threads give up and the cores are shut down.
-            kernel.CloseServices();
+        kernel.CloseServices();
+        if (guest_cores_started) {
+            // Services that are still starting wait for others on the host threads, so those give
+            // up only afterwards.
             kernel.WaitForGuestServices();
+            if (service_manager) {
+                service_manager->Close();
+            }
         }
         kernel.WaitForHostServices();
         applet_manager.DropPendingProcess();
@@ -800,7 +817,7 @@ struct System::Impl {
             general_channel_context.reset();
         }
         step("shutting down the kernel");
-        kernel.Shutdown();
+        kernel_stayed_up = !kernel.Shutdown();
         stop_event = {};
         Network::RestartSocketOperations();
 
@@ -815,7 +832,7 @@ struct System::Impl {
         // The guest RAM section keeps every page the game touched until it is destroyed (up to
         // 12 GiB), and the next Load reuses it. Switch 2 only: Switch 1 keeps its behaviour.
         // InitializeKernel creates it again, sized for the next game.
-        if (Settings::CurrentProgramIsSwitch2()) {
+        if (Settings::CurrentProgramIsSwitch2() && !kernel_stayed_up) {
             step("releasing guest memory");
             device_memory.reset();
         }
@@ -877,6 +894,7 @@ struct System::Impl {
     std::optional<Tegra::Host1x::Host1x> host1x_core;
     std::optional<Core::DeviceMemory> device_memory;
     bool shutdown_failed{}; ///< The last shutdown threw partway. Only a restart of PhoenixEmu helps.
+    bool kernel_stayed_up{}; ///< A thread that exited still uses the last game's kernel.
 #ifdef HAS_HYPERVISOR
     bool allow_hypervisor_for_load{true};
 #endif
@@ -929,7 +947,15 @@ struct System::Impl {
 
 System::System() : impl{std::make_unique<Impl>(*this)} {}
 
-System::~System() = default;
+System::~System() {
+    if (!impl->kernel.FinishShutdown()) {
+        // Leaked on purpose: a thread that never finished still uses it, and joining it hangs.
+        static_cast<void>(impl.release());
+        return;
+    }
+    // The timing thread registers with the kernel, which is destroyed before core_timing.
+    impl->core_timing.Reset();
+}
 
 CpuManager& System::GetCpuManager() {
     return impl->cpu_manager;

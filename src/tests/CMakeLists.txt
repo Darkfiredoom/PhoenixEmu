@@ -285,6 +285,7 @@ target_sources(tests PRIVATE
     core/ipc_latency.cpp
     core/kernel_starved_worker.cpp
     core/kernel_finish_termination.cpp
+    core/kernel_core_threads.cpp
     audio_core/hardware_audio_codec_client.cpp
     core/friend_profile_image_url.cpp
     core/guest_memory_commit.cpp

@@ -35,50 +35,27 @@ void MiiEdit::Initialize() {
     const auto applet_input_data = storage->GetData();
     ASSERT(applet_input_data.size() >= sizeof(MiiEditAppletInputCommon));
 
-    if (const std::size_t common_size =
-            (std::min)(applet_input_data.size(), sizeof(MiiEditAppletInputCommon));
-        common_size > 0) {
-        std::memcpy(&applet_input_common, applet_input_data.data(), common_size);
-    }
+    ReadArgument(applet_input_common, applet_input_data);
 
     LOG_INFO(Service_AM,
              "Initializing MiiEdit Applet with MiiEditAppletVersion={} and MiiEditAppletMode={}",
              applet_input_common.version, applet_input_common.applet_mode);
 
-    const std::size_t versioned_size =
-        applet_input_data.size() > sizeof(MiiEditAppletInputCommon)
-            ? applet_input_data.size() - sizeof(MiiEditAppletInputCommon)
-            : 0;
-
     switch (applet_input_common.version) {
     case MiiEditAppletVersion::Version3:
         ASSERT(applet_input_data.size() ==
                sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV3));
-        if (const std::size_t len = (std::min)(versioned_size, sizeof(MiiEditAppletInputV3));
-            len > 0) {
-            std::memcpy(&applet_input_v3,
-                        applet_input_data.data() + sizeof(MiiEditAppletInputCommon), len);
-        }
+        ReadArgument(applet_input_v3, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     case MiiEditAppletVersion::Version4:
         ASSERT(applet_input_data.size() ==
                sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
-        if (const std::size_t len = (std::min)(versioned_size, sizeof(MiiEditAppletInputV4));
-            len > 0) {
-            std::memcpy(&applet_input_v4,
-                        applet_input_data.data() + sizeof(MiiEditAppletInputCommon), len);
-        }
+        ReadArgument(applet_input_v4, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     default:
         UNIMPLEMENTED_MSG("Unknown MiiEditAppletVersion={} with size={}",
                           applet_input_common.version, applet_input_data.size());
-        ASSERT(applet_input_data.size() >=
-               sizeof(MiiEditAppletInputCommon) + sizeof(MiiEditAppletInputV4));
-        if (const std::size_t len = (std::min)(versioned_size, sizeof(MiiEditAppletInputV4));
-            len > 0) {
-            std::memcpy(&applet_input_v4,
-                        applet_input_data.data() + sizeof(MiiEditAppletInputCommon), len);
-        }
+        ReadArgument(applet_input_v4, applet_input_data, sizeof(MiiEditAppletInputCommon));
         break;
     }
 

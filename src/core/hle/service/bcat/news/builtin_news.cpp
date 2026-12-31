@@ -6,6 +6,7 @@
 #include "core/hle/service/bcat/news/builtin_news.h"
 #include "core/hle/service/bcat/news/msgpack.h"
 #include "core/hle/service/bcat/news/news_storage.h"
+#include "core/internal_network/local_redirect.h"
 
 #include "common/fs/file.h"
 #include "common/fs/path_util.h"
@@ -467,6 +468,10 @@ void EnsureBuiltinNewsLoaded() {
             ImportReleases(releases);
 
             LOG_INFO(Service_BCAT, "news: {} entries loaded from cache", NewsStorage::Instance().ListAll().size());
+        }
+
+        if (Network::LocalRedirect::Isolated()) {
+            return;
         }
 
         std::thread([] {

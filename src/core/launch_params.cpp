@@ -3,6 +3,11 @@
 
 #include <regex>
 #include <cctype>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <fmt/format.h>
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -20,11 +25,90 @@
 #endif
 
 namespace Core {
-LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept {
-    LaunchParams p{};
+namespace {
+const option* FindLongOption(std::string_view name, const option* long_options) {
+    if (name.empty()) {
+        return nullptr;
+    }
+    const option* prefix_match = nullptr;
+    bool ambiguous = false;
+    for (const option* opt = long_options; opt->name != nullptr; ++opt) {
+        const std::string_view opt_name{opt->name};
+        if (opt_name == name) {
+            return opt;
+        }
+        if (opt_name.starts_with(name)) {
+            if (prefix_match != nullptr) {
+                ambiguous = true;
+            } else {
+                prefix_match = opt;
+            }
+        }
+    }
+    return ambiguous ? nullptr : prefix_match;
+}
 
+int OptionConsumedArgs(std::string_view arg, std::string_view short_options,
+                       const option* long_options) {
+    if (arg.size() < 2 || arg[0] != '-') {
+        return 0;
+    }
+    if (arg[1] == '-') {
+        const std::string_view rest = arg.substr(2);
+        const std::size_t eq = rest.find('=');
+        const bool has_inline_value = eq != std::string_view::npos;
+        const option* opt = FindLongOption(rest.substr(0, eq), long_options);
+        if (opt == nullptr) {
+            return 0;
+        }
+        if (opt->has_arg == required_argument) {
+            return has_inline_value ? 0 : 1;
+        }
+        // case 'p' unconditionally reads argv[optind] when available.
+        return opt->val == 'p' ? 1 : 0;
+    }
+    int optind_offset = 0;
+    for (std::size_t i = 1; i < arg.size(); ++i) {
+        const char c = arg[i];
+        if (i + 1 == arg.size()) {
+            ++optind_offset;
+        }
+        const std::size_t pos = short_options.find(c);
+        if (pos == std::string_view::npos || short_options[pos] == ':') {
+            continue;
+        }
+        if (pos + 1 < short_options.size() && short_options[pos + 1] == ':') {
+            // getopt_long advances optind past either the inline value or the next token.
+            ++optind_offset;
+            if (c == 'p') {
+                // case 'p' also unconditionally reads argv[optind] and increments optind.
+                ++optind_offset;
+            }
+            break;
+        }
+    }
+    return std::max(0, optind_offset - 1);
+}
+
+// Without a system -u is not looked up.
+LaunchParams Parse(Core::System* system, int argc, char *argv[],
+                   [[maybe_unused]] wchar_t *argv_w[],
+                   [[maybe_unused]] int argc_w) noexcept {
+    LaunchParams p{};
+    if (argc <= 0 || argv == nullptr) {
+        return p;
+    }
+#ifdef _WIN32
+    if (argc_w >= 0 && argc_w != argc) {
+        argv_w = nullptr;
+    }
+#endif
+    // 0 restarts getopt, so a second parse in the same process starts over.
+    optind = 0;
+
+    static constexpr std::string_view short_options = "d:c:fhg:m:p:u:vi:nsx:";
     int option_index = 0;
-    static struct option long_options[] = {
+    static const struct option long_options[] = {
         // clang-format off
         {"debug", required_argument, 0, 'd'},
         {"config", required_argument, 0, 'c'},
@@ -38,7 +122,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         {"input-profile", required_argument, 0, 'i'},
         {"null-render", no_argument, 0, 'n'},
         {"singlecore", no_argument, 0, 's'},
-        {"filter", no_argument, 0, 'x'},
+        {"filter", required_argument, 0, 'x'},
         {"pack-nup", required_argument, 0, 'N'},
         {"unpack-nup", required_argument, 0, 'U'},
         {"edit-nup", required_argument, 0, 'E'},
@@ -55,12 +139,108 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         // clang-format on
     };
 
-    while (optind < argc) {
-        if (int arg = getopt_long(argc, argv, "d:c:fhg:m:p:u:vi:nsx", long_options, &option_index); arg != -1) {
-            switch (arg) {
-            case 'd':
-                p.override_gdb_port = uint16_t(atoi(optarg));
+    // Intercept single-dash Qt shortcut flags before getopt_long so they aren't parsed as
+    // clustered short options (e.g. "-qlaunch" -> "-q -l -a -u nch", "-hlaunch" -> "-h ...",
+    // "-setup" -> "-s ..."). Everything after an unconsumed "--" is strictly positional.
+    std::vector<std::string> arg_copies;
+    arg_copies.reserve(static_cast<std::size_t>(argc));
+    std::vector<int> arg_orig_indices;
+    arg_orig_indices.reserve(static_cast<std::size_t>(argc));
+    std::vector<char*> filtered_argv;
+    filtered_argv.reserve(static_cast<std::size_t>(argc) + 1);
+    std::vector<int> post_dash_indices;
+
+    const auto push_filtered = [&](int orig_index) {
+        arg_copies.emplace_back(argv[orig_index] != nullptr ? argv[orig_index] : "");
+        arg_orig_indices.push_back(orig_index);
+        filtered_argv.push_back(arg_copies.back().data());
+    };
+
+    push_filtered(0);
+    bool after_double_dash = false;
+    int pending_option_args = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (pending_option_args > 0) {
+            push_filtered(i);
+            --pending_option_args;
+            continue;
+        }
+        if (argv[i] == nullptr) {
+            continue;
+        }
+        if (after_double_dash) {
+            post_dash_indices.push_back(i);
+            continue;
+        }
+        const std::string_view token{argv[i]};
+        if (token == "--") {
+            after_double_dash = true;
+            continue;
+        }
+        if (token == "-hlaunch") {
+            p.launch_hlaunch = true;
+            continue;
+        }
+        if (token == "-qlaunch") {
+            p.launch_qlaunch = true;
+            continue;
+        }
+        if (token == "-setup") {
+            p.launch_setup = true;
+            continue;
+        }
+        push_filtered(i);
+        pending_option_args = OptionConsumedArgs(token, short_options, long_options);
+    }
+
+    const auto resolve_positional_index = [&](const char* ptr) -> int {
+        for (std::size_t j = 0; j < arg_copies.size(); ++j) {
+            if (arg_copies[j].data() == ptr) {
+                return arg_orig_indices[j];
+            }
+        }
+        return -1;
+    };
+
+    const auto set_filepath = [&](int orig_index) {
+        if (orig_index < 0 || orig_index >= argc || argv[orig_index] == nullptr) {
+            return;
+        }
+#ifdef _WIN32
+        if (argv_w != nullptr && argv_w[orig_index] != nullptr) {
+            p.filepath = Common::UTF16ToUTF8(argv_w[orig_index]);
+            return;
+        }
+#endif
+        p.filepath = argv[orig_index];
+    };
+
+    const int filtered_argc = static_cast<int>(filtered_argv.size());
+    filtered_argv.push_back(nullptr);
+    const bool posixly_correct = std::getenv("POSIXLY_CORRECT") != nullptr;
+
+    while (true) {
+        const int parsed_opt = getopt_long(filtered_argc, filtered_argv.data(),
+                                           short_options.data(), long_options, &option_index);
+        if (parsed_opt == -1) {
+            if (posixly_correct && optind < filtered_argc) {
+                set_filepath(resolve_positional_index(filtered_argv[optind]));
+                ++optind;
+                continue;
+            }
+            break;
+        }
+        switch (parsed_opt) {
+            case 'd': {
+                char* end = nullptr;
+                const long port = std::strtol(optarg, &end, 10);
+                if (end != optarg && *end == '\0' && port >= 1 && port <= 65535) {
+                    p.override_gdb_port = u16(port);
+                } else {
+                    LOG_WARNING(Frontend, "Ignoring invalid --debug port '{}'", optarg);
+                }
                 break;
+            }
             case 'c':
                 p.config_path = optarg;
                 break;
@@ -137,16 +317,22 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 break;
             }
             case 'p':
-                p.program_args = argv[optind];
-                ++optind;
+                if (optind < filtered_argc) {
+                    p.program_args = filtered_argv[optind];
+                    ++optind;
+                }
                 break;
             case 'u': {
                 // Launch game with a specific user
                 bool argument_ok = isdigit(optarg[0]) != 0;
                 p.selected_user = atoi(optarg);
                 if (!argument_ok) {
+                    if (system == nullptr) {
+                        p.selected_user.reset();
+                        break;
+                    }
                     // try to look it up by username, only finds the first username that matches.
-                    auto const user_idx = system.GetProfileManager().GetUserIndex(optarg);
+                    auto const user_idx = system->GetProfileManager().GetUserIndex(optarg);
                     if (user_idx != std::nullopt) {
                         p.selected_user = user_idx.value();
                     } else {
@@ -154,7 +340,10 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                         break;
                     }
                 }
-                if (system.GetProfileManager().UserExistsIndex(*p.selected_user)) {
+                if (system == nullptr) {
+                    break;
+                }
+                if (system->GetProfileManager().UserExistsIndex(*p.selected_user)) {
                     Settings::values.current_user = s32(*p.selected_user);
                 } else {
                     LOG_ERROR(Frontend, "Selected user {} doesn't exist", *p.selected_user);
@@ -171,35 +360,82 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 p.force_single_core = true;
                 break;
             case 'x':
-                p.log_filter = argv[optind];
-                ++optind;
+                p.log_filter = optarg;
                 break;
-            }
-        } else {
-            // only kept due to shortcuts made by Qt frontend which use "-qlaunch"
-            if (strcmp(argv[optind], "-hlaunch") == 0) {
-                p.launch_hlaunch = true;
-            } else if (strcmp(argv[optind], "-qlaunch") == 0) {
-                p.launch_qlaunch = true;
-            } else if (strcmp(argv[optind], "-setup") == 0) {
-                p.launch_setup = true;
-            } else {
-                // qt feeds utf8 data, sdl frontend feeds raw utf16 data
-#ifdef _WIN32
-                p.filepath = argv_w != nullptr
-                    ? Common::UTF16ToUTF8(argv_w[optind])
-                    : argv[optind];
-#else
-                p.filepath = argv[optind];
-#endif
-            }
-            optind++;
         }
     }
-    p.argv0 = argv[0];
+    // qt feeds utf8 data, sdl frontend feeds raw utf16 data
+    for (; optind < filtered_argc; ++optind) {
+        set_filepath(resolve_positional_index(filtered_argv[optind]));
+    }
+    for (const int orig_index : post_dash_indices) {
+        set_filepath(orig_index);
+    }
+    p.argv0 = argv[0] != nullptr ? argv[0] : "";
     return p;
 }
 
+std::string HelpText(std::string_view argv0) {
+    return fmt::format(
+        "Usage: {}"
+        " [options] <filename>\n"
+        "-c, --config          Load the specified configuration file\n"
+        "-f, --fullscreen      Start in fullscreen mode\n"
+        "--steam               Started from Steam: the game fullscreen, quit when it stops\n"
+        "-g, --game            File path of the game to load\n"
+        "-h, --help            Display this help and exit\n"
+        "-m, --multiplayer=nick:password@address:port"
+        " Nickname, password, address and port for multiplayer\n"
+        "-p, --program         Pass following string as arguments to executable\n"
+        "-u, --user            Select a specific user profile from 0 to 7\n"
+        "-d, --debug           Run the GDB stub on a port from 1 to 65535\n"
+        "-v, --version         Output version information and exit\n"
+        "--pack-nup <dump> [<out.nup>]"
+        " Pack a loose dump with all its updates and DLC into a NUP file and exit\n"
+        "--unpack-nup <file.nup> [<out_dir>]"
+        " Extract a NUP back into a loose dump and exit\n"
+        "--edit-nup <file.nup> [--nup-name NAME --nup-icon PATH --nup-version VER"
+        " --nup-publisher NAME --clear-nup-name --clear-nup-icon --clear-nup-version"
+        " --clear-nup-publisher]"
+        " Rewrite default-language NUP metadata in place and exit\n",
+        argv0);
+}
+
+std::string VersionText() {
+    return fmt::format("PhoenixEmu {}-{}", Common::g_scm_branch, Common::g_scm_desc);
+}
+} // namespace
+
+LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[],
+                               int argc_w) noexcept {
+    return Parse(&system, argc, argv, argv_w, argc_w);
+}
+
+LaunchParams ParseLaunchParams(int argc, char *argv[]) noexcept {
+    return Parse(nullptr, argc, argv, nullptr, -1);
+}
+
+LaunchParams ParseLaunchParams(int argc, char *argv[], wchar_t *argv_w[], int argc_w) noexcept {
+    return Parse(nullptr, argc, argv, argv_w, argc_w);
+}
+
+std::optional<std::string> LaunchInformationText(int argc, char *argv[]) {
+    const int saved_opterr = opterr;
+    opterr = 0;
+    const auto params = Parse(nullptr, argc, argv, nullptr, -1);
+    opterr = saved_opterr;
+    if (!params.print_help && !params.print_version) {
+        return std::nullopt;
+    }
+    std::string text;
+    if (params.print_version) {
+        text += VersionText() + "\n";
+    }
+    if (params.print_help) {
+        text += HelpText(params.argv0);
+    }
+    return text;
+}
 void ApplyLaunchParams(LaunchParams const& lp) noexcept {
     // apply the log_filter setting
     // the logger was initialized before and doesn't pick up the filter on its own

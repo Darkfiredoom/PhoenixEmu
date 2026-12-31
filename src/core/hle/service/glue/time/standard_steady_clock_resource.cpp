@@ -107,7 +107,7 @@ Result StandardSteadyClockResource::GetRtcTimeInSeconds(s64& out_time) {
     R_RETURN(GetTimeInSeconds(m_system, out_time));
 }
 
-void StandardSteadyClockResource::UpdateTime() {
+Result StandardSteadyClockResource::UpdateTime() {
     constexpr size_t NUM_TRIES{3};
 
     size_t i{0};
@@ -121,6 +121,7 @@ void StandardSteadyClockResource::UpdateTime() {
                                                std::chrono::milliseconds(1))
                                                .count());
     }
+    R_RETURN(res);
 }
 
 } // namespace Service::Glue::Time

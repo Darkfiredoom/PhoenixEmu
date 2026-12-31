@@ -8,6 +8,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "core/file_sys/nup_container.h"
 #include "core/file_sys/patch_manager.h"
@@ -26,6 +27,8 @@ namespace Loader {
 class AppLoader_NUP final : public AppLoader {
 public:
     explicit AppLoader_NUP(FileSys::VirtualFile file_);
+    explicit AppLoader_NUP(FileSys::VirtualFile file_,
+                           std::optional<std::size_t> launch_index);
     ~AppLoader_NUP() override;
 
     /**
@@ -48,10 +51,13 @@ public:
     ResultStatus ReadRomFS(FileSys::VirtualFile& out_file) override;
     bool IsRomFSUpdatable() const override;
     ResultStatus ReadProgramId(u64& out_program_id) override;
+    std::optional<u64> ReadSwitch2ProgramId(u64 program_id) const override;
     ResultStatus ReadProgramIds(std::vector<u64>& out_program_ids) override;
     ResultStatus ReadProgramRomFS(u64 program_id, FileSys::VirtualFile& out_file) override;
     ResultStatus ReadIcon(std::vector<u8>& buffer) override;
     ResultStatus ReadTitle(std::string& title) override;
+    ResultStatus ReadDisplayVersion(std::string& version) override;
+    std::optional<std::string> ReadContainerUpdateVersion() const;
     ResultStatus ReadControlData(FileSys::NACP& control) override;
     ResultStatus ReadNSOModules(Modules& modules) override;
     ResultStatus ReadMainBuildId(Core::System& system, std::array<u8, 0x20>& build_id) override;
@@ -77,6 +83,12 @@ private:
     std::unique_ptr<FileSys::NupContainer> base_nup;
     std::optional<std::size_t> base_nup_index;
     std::optional<std::size_t> selected_update_index;
+    std::optional<u64> switch2_program_id;
+    std::size_t boot_program_package{};
+    std::optional<std::size_t> boot_base_package;
+    std::string_view embedded_program_path;
+    bool jamboree_launcher{};
+    std::optional<std::size_t> jamboree_launcher_index;
     std::unique_ptr<AppLoader> secondary_loader;
 
     std::unique_ptr<FileSys::NACP> nacp_file;

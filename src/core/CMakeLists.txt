@@ -193,6 +193,7 @@ add_library(core STATIC
     file_sys/system_archive/system_version.h
     file_sys/system_archive/time_zone_binary.cpp
     file_sys/system_archive/time_zone_binary.h
+    file_sys/update_switch.h
     file_sys/vfs/vfs.cpp
     file_sys/vfs/vfs.h
     file_sys/vfs/vfs_cached.cpp
@@ -752,6 +753,7 @@ add_library(core STATIC
     hle/service/hle_ipc.cpp
     hle/service/hle_ipc.h
     hle/service/ipc_helpers.h
+    hle/service/ipc_latency.h
     hle/service/kernel_helpers.cpp
     hle/service/kernel_helpers.h
     hle/service/lbl/lbl.cpp
@@ -778,6 +780,7 @@ add_library(core STATIC
     hle/service/ldr/ldr.h
     hle/service/lm/lm.cpp
     hle/service/lm/lm.h
+    hle/service/lm/lm_log_reader.h
     hle/service/mig/mig.cpp
     hle/service/mig/mig.h
     hle/service/mii/mii.cpp
@@ -1182,6 +1185,10 @@ add_library(core STATIC
     hle/service/wlan/wlan.h
     internal_network/emu_net_state.cpp
     internal_network/emu_net_state.h
+    internal_network/local_redirect.cpp
+    internal_network/local_redirect.h
+    internal_network/loopback.cpp
+    internal_network/loopback.h
     internal_network/network.cpp
     internal_network/network.h
     internal_network/network_interface.cpp
@@ -1216,6 +1223,7 @@ add_library(core STATIC
     loader/xci.h
     memory.cpp
     memory.h
+    nx2_protect_stats.h
     memory/cheat_engine.cpp
     memory/cheat_engine.h
     memory/dmnt_cheat_types.h

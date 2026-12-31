@@ -23,6 +23,7 @@
 #include "common/bit_util.h"
 #include "common/div_ceil.h"
 #include "common/game_presets.h"
+#include "common/host_memory.h"
 #include "common/literals.h"
 #include "common/memory_detect.h"
 #include "common/settings.h"
@@ -3491,7 +3492,7 @@ bool TextureCacheRuntime::PrepareDepthImageRetirement(bool under_pressure) {
     if (!depth_image_pool || !DepthImageReuseEnabled()) {
         return false;
     }
-    const auto commit_room = Common::GetSystemCommitRoom();
+    const auto commit_room = Common::HostMemory::SpareCommitRoom();
     if (under_pressure || (commit_room && *commit_room < 1_GiB)) {
         depth_image_pool->Clear();
         return false;

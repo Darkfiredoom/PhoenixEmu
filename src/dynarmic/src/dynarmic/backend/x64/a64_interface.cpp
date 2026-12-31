@@ -150,27 +150,31 @@ struct SharedCodeCache final {
         HaltAllLocked();
     }
 
-    /// Blocks are gone: Jits must drop their RSB and fast dispatch entries.
-    void DroppedBlocksLocked() {
+    /// Blocks are gone: Jits must drop their RSB and fast dispatch entries. `entering` is not
+    /// halted: it is about to run and drops its entries before it does.
+    void DroppedBlocksLocked(const A64JitState* entering = nullptr) {
         epoch.fetch_add(1);
-        HaltAllLocked();
+        HaltAllLocked(entering);
     }
 
     /// Drops the blocks of invalidated guest code. Runs when the asking Jit is out of JIT code:
     /// with one Jit nothing runs the code; with more, links change atomically and the dropped
     /// code stays until a full clear, so a Jit still in it finishes as before the invalidation.
-    void ApplyRangesLocked() {
+    void ApplyRangesLocked(const A64JitState* entering = nullptr) {
         if (pending_ranges.empty()) {
             return;
         }
         if (emitter->InvalidateCacheRanges(pending_ranges)) {
-            DroppedBlocksLocked();
+            DroppedBlocksLocked(entering);
         }
         pending_ranges.clear();
     }
 
-    void HaltAllLocked() {
+    void HaltAllLocked(const A64JitState* except = nullptr) {
         for (A64JitState* const jit_state : jit_states) {
+            if (jit_state == except) {
+                continue;
+            }
             Atomic::Or(&jit_state->halt_reason, static_cast<u32>(HaltReason::CacheInvalidation));
         }
     }
@@ -393,7 +397,7 @@ private:
         cache->Enter(conf.counters);
         if (cache->invalidations.load() != applied_invalidations) {
             std::unique_lock lock{cache->mutex};
-            cache->ApplyRangesLocked();
+            cache->ApplyRangesLocked(&jit_state);
             applied_invalidations = cache->invalidations.load();
         }
         if (const u64 now = cache->epoch.load(); now != epoch) {
@@ -480,10 +484,12 @@ private:
             }
             code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
 
+            const auto emitted = cache->emitter->Emit(ir_block);
             if (conf.counters) {
                 ++conf.counters->blocks_compiled;
+                conf.counters->code_bytes = cache->block_of_code->CodeBytesUsed();
             }
-            return cache->emitter->Emit(ir_block).entrypoint;
+            return emitted.entrypoint;
         }
     }
 

@@ -11,6 +11,7 @@
 #include "core/core.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
+#include "core/nx2_protect_stats.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/host1x/host1x.h"
@@ -72,6 +73,7 @@ void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_wi
     VideoCommon::StutterTrace::StartSession();
     Tegra::Nx2CmdPageDiag::ReadSwitch();
     VideoCommon::Nx2DownloadTrace::ReadSwitch();
+    Core::Nx2ProtectStats::ReadSwitch();
     VideoCommon::Nx2DrainCheck::ReadSwitch();
     VideoCommon::ReadTrace::ReadSwitch();
     Tegra::Nx2ListStats::ReadSwitches();

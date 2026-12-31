@@ -113,6 +113,12 @@ public:
     [[nodiscard]] static bool OnBackThread() {
         return on_back_thread;
     }
+    [[nodiscard]] static bool OnRenderThread() {
+        return false;
+    }
+    [[nodiscard]] static bool OnGpuThread() {
+        return on_gpu_thread;
+    }
     static void MarkGpuThread() {
         on_gpu_thread = true;
     }

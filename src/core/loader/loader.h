@@ -290,6 +290,14 @@ public:
     }
 
     /**
+     * For a container that boots a Switch 2 program through another program (e.g. a pipe
+     * launcher), returns the Switch 2 program id it starts; otherwise nullopt.
+     */
+    virtual std::optional<u64> ReadSwitch2ProgramId(u64 program_id) const {
+        return std::nullopt;
+    }
+
+    /**
      * Get the program ids of the application
      *
      * @param[out] out_program_ids Reference to store program ids into

@@ -9,6 +9,7 @@
 
 #include <deque>
 #include <memory>
+#include <mutex>
 #include "common/container/unordered_map.h"
 
 #include "core/device_memory_manager.h"
@@ -46,6 +47,9 @@ struct Session {
     SessionId id;
     Kernel::KProcess* process;
     Core::Asid asid;
+    /// Shared with the nvmap handles allocated in the session: one that another session imported
+    /// stays mapped under `asid`, which can go to another process only after it.
+    std::shared_ptr<const Core::Asid> registration{};
     bool has_preallocated_area{};
     std::shared_ptr<HeapMapper> mapper{};
     bool is_active{};
@@ -71,6 +75,7 @@ public:
     const SyncpointManager& GetSyncpointManager() const;
 
     struct Host1xDeviceFileData {
+        std::mutex syncpts_mutex; ///< Channels are opened and destroyed on any server thread
         std::deque<u32> syncpts_accumulated{};
     };
 

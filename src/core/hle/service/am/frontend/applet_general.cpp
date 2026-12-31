@@ -64,9 +64,7 @@ void Auth::Initialize() {
     static_assert(sizeof(Arg) == 0xC, "Arg (AuthApplet) has incorrect size.");
 
     Arg arg{};
-    if (const std::size_t len = (std::min)(data.size(), sizeof(Arg)); len > 0) {
-        std::memcpy(&arg, data.data(), len);
-    }
+    ReadArgument(arg, data);
 
     type = arg.type;
     arg0 = arg.arg0;

@@ -256,13 +256,64 @@ add_executable(tests
     input_common/keyboard_bound_key.cpp
 )
 
+target_sources(tests PRIVATE
+    audio_core/renderer_revision.cpp
+    hid_core/gesture_sampling.cpp
+    core/multi_wait_bounds.cpp
+    core/ringcon_command.cpp
+    core/applet_argument_sizes.cpp
+    common/cpu_features.cpp
+    core/steady_clock_base_time.cpp
+    audio_core/mix_buffer_index.cpp
+    audio_core/sink_input_count.cpp
+    input_common/udp_rumble.cpp
+    core/fs_storage_read_bounds.cpp
+    audio_core/edge_matrix.cpp
+    audio_core/mix_update_bounds.cpp
+    audio_core/command_generator_bounds.cpp
+    audio_core/memory_pool_contains.cpp
+    core/sf_path_terminated.cpp
+    core/mii_ver3_tables.cpp
+    audio_core/sound_renderer_bounds.cpp
+    core/ldn_scan_cap.cpp
+    audio_core/drop_voices_bounds.cpp
+    common/fixed_point.cpp
+    core/lm_log_reader.cpp
+    core/news_msgpack.cpp
+    core/placeholder_cache_write.cpp
+    core/ipc_latency.cpp
+    core/kernel_starved_worker.cpp
+    audio_core/hardware_audio_codec_client.cpp
+    core/friend_profile_image_url.cpp
+    core/guest_memory_commit.cpp
+    core/service_sessions.cpp
+    core/nx2_copyright_picture.cpp
+    hid_core/npad_system_ext_style.cpp
+    core/bsd_sockets_stop.cpp
+    core/nvdrv_file_descriptors.cpp
+    core/nx2_protect_stats.cpp
+    hid_core/capture_button.cpp
+    core/block_game_network.cpp
+    core/ipc_request_bounds.cpp
+)
+
 create_target_directory_groups(tests)
 
-target_link_libraries(tests PRIVATE common core audio_core input_common video_core frontend_common)
+target_link_libraries(tests PRIVATE common core audio_core input_common video_core frontend_common tz)
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
 
 if (TARGET dynarmic::dynarmic)
-    target_sources(tests PRIVATE core/jit_ordered_loads.cpp core/window_trace.cpp)
+    target_sources(tests PRIVATE core/jit_ordered_loads.cpp core/window_trace.cpp
+        core/host_cpu_features.cpp
+        core/jit_scalar_ops.cpp
+        common/x64_call_reach.cpp
+        core/jit_and_masks.cpp
+        core/jit_vector_insert.cpp
+        core/jit_quad_addresses.cpp
+        core/jit_fdiv_2s.cpp
+        core/jit_vector_fp_arith.cpp
+        core/jit_vector_forwarding.cpp
+)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
 
@@ -306,7 +357,36 @@ if (NOT ANDROID)
     target_link_libraries(config_tests PRIVATE common SimpleIni::SimpleIni Catch2::Catch2WithMain
         ${PLATFORM_LIBRARIES})
     add_test(NAME config_tests COMMAND config_tests)
+
+    # Its own program, because it stands in for SDL's hidapi.
+    add_executable(joycon_driver_tests
+        input_common/joycon_driver.cpp
+        ../input_common/helpers/joycon_driver.cpp
+        ../input_common/helpers/joycon_protocol/calibration.cpp
+        ../input_common/helpers/joycon_protocol/common_protocol.cpp
+        ../input_common/helpers/joycon_protocol/generic_functions.cpp
+        ../input_common/helpers/joycon_protocol/irs.cpp
+        ../input_common/helpers/joycon_protocol/nfc.cpp
+        ../input_common/helpers/joycon_protocol/poller.cpp
+        ../input_common/helpers/joycon_protocol/ringcon.cpp
+        ../input_common/helpers/joycon_protocol/rumble.cpp)
+    target_include_directories(joycon_driver_tests PRIVATE
+        $<TARGET_PROPERTY:SDL3::SDL3,INTERFACE_INCLUDE_DIRECTORIES>)
+    target_link_libraries(joycon_driver_tests PRIVATE common Catch2::Catch2WithMain)
+    add_test(NAME joycon_driver_tests COMMAND joycon_driver_tests)
 endif()
+
+
+add_executable(network_tests network/packet.cpp ../network/packet.cpp)
+target_link_libraries(network_tests PRIVATE Catch2::Catch2WithMain ${PLATFORM_LIBRARIES})
+add_test(NAME network_tests COMMAND network_tests)
+
+add_executable(web_service_tests web_service/room_list_parse.cpp
+    ../web_service/announce_room_json.cpp ../web_service/web_backend.cpp
+    ../web_service/verify_login.cpp)
+target_link_libraries(web_service_tests PRIVATE common OpenSSL::SSL nlohmann_json::nlohmann_json
+    httplib::httplib Catch2::Catch2WithMain ${PLATFORM_LIBRARIES} Threads::Threads)
+add_test(NAME web_service_tests COMMAND web_service_tests)
 
 # needed for vma
 if (NOT MSVC)

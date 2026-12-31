@@ -26,6 +26,7 @@ private:
     Kernel::KernelCore& kernel;
     std::shared_ptr<SM::ServiceManager> service_manager;
     std::vector<std::jthread> host_threads;
+    std::jthread nvservices_worker;
 };
 
 } // namespace Service

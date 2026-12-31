@@ -199,6 +199,12 @@ struct BodyColorStatus {
     u32 right_grip{};
 };
 
+enum class VibrationSide {
+    Both,
+    Left,
+    Right,
+};
+
 // HD rumble data
 struct VibrationStatus {
     f32 low_amplitude{};
@@ -206,6 +212,7 @@ struct VibrationStatus {
     f32 high_amplitude{};
     f32 high_frequency{};
     VibrationAmplificationType type;
+    VibrationSide side{VibrationSide::Both};
 };
 
 // Physical controller LED pattern
@@ -360,6 +367,10 @@ public:
     }
 
     virtual bool IsVibrationEnabled() {
+        return false;
+    }
+
+    virtual bool HoldsVibration([[maybe_unused]] VibrationSide side) {
         return false;
     }
 

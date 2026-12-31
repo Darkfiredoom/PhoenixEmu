@@ -27,6 +27,7 @@ enum class Errno : u32 {
     MSGSIZE = 90,
     OPNOTSUPP = 95,
     AFNOSUPPORT = 97,
+    ADDRINUSE = 98,
     ADDRNOTAVAIL = 99,
     NETUNREACH = 101,
     CONNABORTED = 103,
@@ -60,6 +61,7 @@ enum class GetAddrInfoError : s32 {
 enum class Domain : u32 {
     Unspecified = 0,
     INET = 2,
+    INET6 = 28,
 };
 
 enum class Type : u32 {

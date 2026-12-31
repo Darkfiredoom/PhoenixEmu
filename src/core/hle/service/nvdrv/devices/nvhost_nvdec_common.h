@@ -7,6 +7,7 @@
 #pragma once
 
 #include <deque>
+#include <mutex>
 #include "common/container/unordered_map.h"
 #include <vector>
 
@@ -139,6 +140,9 @@ protected:
     NvCore::ChannelType channel_type;
     std::array<u32, MaxSyncPoints> device_syncpoints{};
     ::Common::unordered_map<DeviceFD, NvCore::SessionId> sessions;
+    /// Held by a submit, and by a close while it stops the host1x device. A submit then queues all
+    /// its lists before the close completes the syncpoint, or finds no device and is refused.
+    std::mutex submit_mutex;
 };
 }; // namespace Devices
 } // namespace Service::Nvidia

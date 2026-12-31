@@ -282,6 +282,10 @@ void AppletManager::SetWindowSystem(WindowSystem* window_system) {
     m_docked = Settings::IsDockedMode();
 
     m_cv.wait(lk, [&] { return m_pending_process != nullptr; });
+    if (m_system.IsShuttingDown() && !m_system.IsPoweredOn()) {
+        // The stop waits for AM to start, but the game must not. DropPendingProcess releases it.
+        return;
+    }
 
     if (Settings::values.enable_overlay && m_window_system->GetOverlayDisplayApplet() == nullptr) {
         if (auto overlay_process = CreateProcess(m_system, static_cast<u64>(AppletProgramId::OverlayDisplay), 0, 0)) {

@@ -262,8 +262,6 @@ void ResourceManager::InitializeHidCommonSampler() {
                                              default_update_event);
     system.CoreTiming().ScheduleLoopingEvent(mouse_keyboard_update_ns, mouse_keyboard_update_ns,
                                              mouse_keyboard_update_event);
-    system.CoreTiming().ScheduleLoopingEvent(motion_update_ns, motion_update_ns,
-                                             motion_update_event);
 }
 
 void ResourceManager::InitializeTouchScreenSampler() {
@@ -293,6 +291,10 @@ void ResourceManager::InitializeConsoleSixAxisSampler() {
     seven_six_axis = std::make_shared<SevenSixAxis>(system);
 
     console_six_axis->SetAppletResource(applet_resource, &shared_mutex);
+
+    // Its update uses all three six axis resources, so it starts once they exist.
+    system.CoreTiming().ScheduleLoopingEvent(motion_update_ns, motion_update_ns,
+                                             motion_update_event);
 }
 
 void ResourceManager::InitializeAHidSampler() {

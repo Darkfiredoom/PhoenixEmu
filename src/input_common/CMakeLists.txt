@@ -23,6 +23,8 @@ add_library(input_common STATIC
     drivers/virtual_gamepad.h
     drivers/switch2.cpp
     drivers/switch2.h
+    helpers/rumble_mapping.cpp
+    helpers/rumble_mapping.h
     helpers/stick_from_buttons.cpp
     helpers/stick_from_buttons.h
     helpers/touch_from_buttons.cpp

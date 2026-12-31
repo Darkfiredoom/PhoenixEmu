@@ -47,6 +47,8 @@ public:
 
     [[nodiscard]] bool Exists(const std::string& section, const std::string& key) const;
 
+    static void LoadGameNetworkBlock(u64 title_id, const std::string& filepath);
+
 protected:
     explicit Config(ConfigType config_type = ConfigType::GlobalConfig);
 

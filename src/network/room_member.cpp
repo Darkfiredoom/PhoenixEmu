@@ -13,6 +13,7 @@
 #include "common/socket_types.h"
 #include "enet/enet.h"
 #include "network/packet.h"
+#include "network/room.h"
 #include "network/room_member.h"
 
 namespace Network {
@@ -40,6 +41,7 @@ public:
     ENetPeer* server = nullptr; ///< The server peer the client is connected to
 
     /// Information about the clients connected to the same room as us.
+    mutable std::mutex member_information_mutex;
     MemberList member_information;
     /// Information about the room we're connected to.
     RoomInformation room_information;
@@ -314,6 +316,13 @@ void RoomMember::RoomMemberImpl::HandleRoomInformationPacket(const ENetEvent* ev
 
     u32 num_members;
     packet.Read(num_members);
+    if (num_members > MaxConcurrentConnections) {
+        // A room holds at most MaxConcurrentConnections members. A host claiming more would have
+        // the client allocate on its word alone.
+        LOG_ERROR(Network, "Room information packet claims {} members; dropping it", num_members);
+        return;
+    }
+    std::unique_lock members_lock{member_information_mutex};
     member_information.resize(num_members);
 
     for (auto& member : member_information) {
@@ -443,9 +452,12 @@ void RoomMember::RoomMemberImpl::HandleModBanListResponsePacket(const ENetEvent*
 }
 
 void RoomMember::RoomMemberImpl::Disconnect() {
-    member_information.clear();
-    room_information.member_slots = 0;
-    room_information.name.clear();
+    {
+        std::lock_guard lock{member_information_mutex};
+        member_information.clear();
+        room_information.member_slots = 0;
+        room_information.name.clear();
+    }
 
     if (!server) {
         return;

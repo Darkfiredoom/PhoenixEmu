@@ -1015,6 +1015,8 @@ struct Values {
     Setting<bool> keyboard_enabled{linkage, false, "keyboard_enabled", Category::Controls};
 
     Setting<bool> debug_pad_enabled{linkage, false, "debug_pad_enabled", Category::Controls};
+    Setting<bool> rumble_frequency_mapping{linkage, false, "rumble_frequency_mapping",
+                                           Category::Controls};
     ButtonsRaw debug_pad_buttons;
     AnalogsRaw debug_pad_analogs;
 
@@ -1129,6 +1131,8 @@ struct Values {
     Setting<std::string> network_interface{linkage, std::string(), "network_interface",
                                            Category::Network};
     SwitchableSetting<bool> airplane_mode{linkage, true, "airplane_mode", Category::Network};
+    SwitchableSetting<bool> block_game_network{linkage, false, "block_game_network",
+                                               Category::Network};
     Setting<bool> nextendo_enabled{linkage, false, "nextendo_enabled", Category::Network};
     // Replaces the current user's nickname and icon with the Nextendo account's.
     Setting<bool> nextendo_sync_profile{linkage, false, "nextendo_sync_profile", Category::Network};
@@ -1140,6 +1144,18 @@ struct Values {
                                            Category::Network};
     // Profiles missing from the NAND whose Nextendo sign-ins the user chose to keep, comma-separated.
     Setting<std::string> nextendo_kept_accounts{linkage, std::string(), "nextendo_kept_accounts",
+                                                Category::Network};
+    // Host redirect to a server the user runs (core/internal_network/local_redirect.h). Off: the
+    // online_redirect_* values are ignored.
+    Setting<bool> online_service_redirect{linkage, false, "online_service_redirect",
+                                          Category::Network};
+    Setting<std::string> online_redirect_hosts{linkage, std::string(), "online_redirect_hosts",
+                                               Category::Network};
+    Setting<std::string> online_redirect_server{linkage, std::string(), "online_redirect_server",
+                                                Category::Network};
+    Setting<std::string> online_redirect_ca{linkage, std::string(), "online_redirect_ca",
+                                            Category::Network};
+    Setting<bool> online_redirect_loopback_only{linkage, false, "online_redirect_loopback_only",
                                                 Category::Network};
 
     // WebService

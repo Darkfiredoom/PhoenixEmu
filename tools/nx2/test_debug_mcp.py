@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import os
+import select
 import socket
 import subprocess
 import sys
@@ -29,6 +30,7 @@ class FakeEmulator:
         self.port = self.listener.getsockname()[1]
         self.capture_dir = capture_dir
         self.requests = []
+        self.hang_up = None  # "unanswered" or "answered": close the connection at the next request
         threading.Thread(target=self.serve, daemon=True).start()
 
     def answer(self, request):
@@ -37,16 +39,26 @@ class FakeEmulator:
             return {"result": {"title": "Test", "presents": 3}}
         if method == "frame_times":
             return {"result": {"frames": 2, "intervals_ms": [16.7, 33.3], "truncated": False}}
+        if method == "frame_history":
+            return {"result": {"session": 5, "first_present": 7, "last_present": 8,
+                               "times_ns": [1000, 16667667], "truncated": False}}
         if method == "screenshot":
             return {"result": {"width": 1280, "height": 720, "png_base64": PNG}}
         if method == "capture_frame":
             return {"result": {"directory": self.capture_dir, "entries_total": 1}}
+        if method == "capture_bundle":
+            return {"result": {"path": "/logs/bug-reports/lichii-bug.zip", "bytes": 1000,
+                               "dropped": []}}
         if method == "read_memory":
             return {"result": {"address": request["params"]["address"], "hex": "0000803f"}}
         if method == "read_gpu_memory":
             return {"error": "GPU address 0x5000 is not mapped"}
         if method in ("input", "input_sequence"):
             return {"result": {"controller": "player1", "frames": 3}}
+        if method == "input_replay":
+            return {"result": {"controller": "player1", "steps": 2, "session": 5,
+                               "first_present": 7, "last_present": 8, "start_ns": 900,
+                               "end_ns": 16667700}}
         return {"error": f"unknown method \"{method}\""}
 
     def serve(self):
@@ -59,9 +71,14 @@ class FakeEmulator:
                 for line in stream:
                     request = json.loads(line)
                     self.requests.append(request)
+                    hang_up, self.hang_up = self.hang_up, None
+                    if hang_up == "unanswered":
+                        break
                     response = {"id": request["id"], **self.answer(request)}
                     stream.write(json.dumps(response).encode() + b"\n")
                     stream.flush()
+                    if hang_up == "answered":
+                        break
 
     def close(self):
         self.listener.close()
@@ -98,10 +115,11 @@ class AdapterTest(unittest.TestCase):
         self.assertIsNone(self.adapter.handle({"method": "notifications/initialized"}))
         names = [tool["name"] for tool in self.adapter.handle({"id": 2, "method": "tools/list"})
                  ["result"]["tools"]]
-        self.assertEqual(names, ["status", "frame_times", "screenshot", "log_tail", "log_filter", "capture_frame",
-                                 "capture_image", "reject_shaders", "sample", "read_memory",
+        self.assertEqual(names, ["status", "frame_times", "frame_history", "screenshot", "log_tail", "log_filter", "capture_frame",
+                                 "capture_image", "capture_bundle", "reject_shaders", "sample", "read_memory",
                                  "search_memory", "read_gpu_memory", "input",
-                                 "input_sequence", "host_timing", "speed_limit"])
+                                 "input_sequence", "input_replay", "host_timing", "render_follower", "trace_record",
+                                 "trace_stop", "trace_status"])
         self.assertEqual(self.adapter.handle({"id": 3, "method": "bogus"})["error"]["code"], -32601)
 
     def test_frame_times_is_forwarded(self):
@@ -117,6 +135,22 @@ class AdapterTest(unittest.TestCase):
         self.assertEqual(debug_mcp.default_timeout("frame_times", {}), 6)
         self.assertEqual(debug_mcp.default_timeout("frame_times", {"seconds": 59.5}), 61)
         self.assertEqual(debug_mcp.default_timeout("capture_frame", {}), 120)
+
+    def test_frame_history_is_forwarded(self):
+        arguments = {"first_present": 7, "last_present": 8, "session": 5}
+        result = self.call("frame_history", arguments)
+        self.assertFalse(result["isError"])
+        self.assertEqual(json.loads(result["content"][0]["text"])["times_ns"], [1000, 16667667])
+        self.assertEqual(self.fake.requests[-1]["params"], arguments)
+
+    def test_capture_bundle_is_forwarded(self):
+        arguments = {"description": "white sky", "size_limit_mib": 8}
+        result = self.call("capture_bundle", arguments)
+        self.assertFalse(result["isError"])
+        self.assertEqual(json.loads(result["content"][0]["text"])["path"],
+                         "/logs/bug-reports/lichii-bug.zip")
+        self.assertEqual(self.fake.requests[-1]["params"], arguments)
+        self.assertEqual(debug_mcp.default_timeout("capture_bundle", {}), 90)
 
     def test_status_is_forwarded(self):
         result = self.call("status", {"fps_window_ms": 0})
@@ -142,6 +176,27 @@ class AdapterTest(unittest.TestCase):
         result = self.call("input_sequence", sequence)
         self.assertFalse(result["isError"])
         self.assertEqual(self.fake.requests[-1]["params"], sequence)
+
+    def test_input_accepts_null_buttons(self):
+        tools = {tool["name"]: tool["inputSchema"]["properties"] for tool in debug_mcp.TOOLS}
+        for name in debug_mcp.INPUT_METHODS:
+            step = tools[name] if name == "input" else tools[name]["steps"]["items"]["properties"]
+            self.assertEqual(step["buttons"]["type"], ["array", "null"])
+        self.assertFalse(self.call("input", {"frames": 1, "buttons": None})["isError"])
+        self.assertEqual(self.fake.requests[-1]["params"], {"frames": 1, "buttons": None})
+
+    def test_input_replay_waits_for_its_seconds(self):
+        replay = {"steps": [{"seconds": 90.5, "buttons": ["A"]}, {"seconds": 30}]}
+        self.assertEqual(debug_mcp.default_timeout("input_replay", replay), 131)
+        result = self.call("input_replay", replay)
+        self.assertFalse(result["isError"])
+        self.assertEqual(self.fake.requests[-1]["params"], replay)
+        self.assertEqual(json.loads(result["content"][0]["text"])["last_present"], 8)
+        # Malformed steps answer with a tool error; the adapter keeps serving.
+        for steps in ([{"seconds": None}], [1], 1, [{"seconds": float("inf")}]):
+            self.assertTrue(self.call("input_replay", {"steps": steps})["isError"], steps)
+        self.assertTrue(self.call("input_sequence", {"steps": [1]})["isError"])
+        self.assertFalse(self.call("input_replay", replay)["isError"])
 
     def test_screenshot_becomes_image_content(self):
         result = self.call("screenshot")
@@ -171,6 +226,28 @@ class AdapterTest(unittest.TestCase):
         self.adapter.emulator.sock.close()
         self.adapter.emulator.sock = None
         self.assertFalse(self.call("status")["isError"])
+
+    def test_input_is_never_sent_twice(self):
+        for method in debug_mcp.INPUT_METHODS:
+            self.fake.requests.clear()
+            self.fake.hang_up = "unanswered"
+            result = self.call(method, {"frames": 1} if method == "input" else {"steps": []})
+            self.assertTrue(result["isError"])
+            self.assertIn("unknown whether", result["content"][0]["text"])
+            self.assertEqual([request["method"] for request in self.fake.requests], [method])
+        # A read is sent again.
+        self.fake.requests.clear()
+        self.fake.hang_up = "unanswered"
+        self.assertFalse(self.call("status")["isError"])
+        self.assertEqual(len(self.fake.requests), 2)
+
+    def test_input_reconnects_when_the_connection_closed_before_it(self):
+        self.fake.hang_up = "answered"
+        self.assertFalse(self.call("status")["isError"])
+        self.assertTrue(select.select([self.adapter.emulator.sock], [], [], 5)[0])
+        self.fake.requests.clear()
+        self.assertFalse(self.call("input_replay", {"steps": [{"seconds": 1}]})["isError"])
+        self.assertEqual(len(self.fake.requests), 1)
 
     def test_missing_emulator_explains_how_to_start_it(self):
         self.fake.close()

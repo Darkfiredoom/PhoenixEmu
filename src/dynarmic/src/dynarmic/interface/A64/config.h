@@ -232,7 +232,7 @@ struct UserConfig {
         std::uint64_t blocks_invalidated = 0; ///< arm64 only
         std::uint64_t invalidated_bytes = 0; ///< Code space they keep until a clear (arm64 only)
         std::uint64_t fastmem_recompiles = 0; ///< Blocks dropped by a fastmem fault (arm64 only)
-        std::uint64_t code_bytes = 0; ///< Code cache in use at the last update (arm64 only)
+        std::uint64_t code_bytes = 0; ///< Code cache in use at the last update (arm64 and x64)
     };
     Counters* counters = nullptr;
 

@@ -183,6 +183,7 @@ add_executable(tests
     video_core/virtual_range_cache.cpp
     common/bit_field.cpp
     common/bit_util.cpp
+    common/thread_worker.cpp
     common/cityhash.cpp
     common/container_hash.cpp
     common/core_pinning.cpp
@@ -283,6 +284,7 @@ target_sources(tests PRIVATE
     core/placeholder_cache_write.cpp
     core/ipc_latency.cpp
     core/kernel_starved_worker.cpp
+    core/kernel_finish_termination.cpp
     audio_core/hardware_audio_codec_client.cpp
     core/friend_profile_image_url.cpp
     core/guest_memory_commit.cpp

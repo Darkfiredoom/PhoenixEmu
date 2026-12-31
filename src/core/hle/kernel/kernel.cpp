@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <bitset>
+#include <chrono>
 #include <condition_variable>
 #include <exception>
 #include <functional>
@@ -185,13 +186,21 @@ struct KernelCore::Impl {
         process_list.clear();
     }
 
-    void Shutdown(KernelCore& kernel) {
+    bool Shutdown(KernelCore& kernel, std::chrono::nanoseconds limit = std::chrono::seconds{5}) {
         is_shutting_down.store(true, std::memory_order_relaxed);
         SCOPE_EXIT {
             is_shutting_down.store(false, std::memory_order_relaxed);
         };
 
         CloseServices();
+
+        // Threads that exited finish their termination on the worker thread, which uses all that is
+        // freed below. The cores have stopped, so no thread can exit from here on.
+        shutdown_pending = !worker_task_manager.WaitForTasks(limit);
+        if (shutdown_pending) {
+            LOG_ERROR(Kernel, "A thread that exited doesn't finish, so the kernel stays up");
+            return false;
+        }
 
         if (application_process) {
             // A process still referenced here is never finalized, so its memory stays mapped in
@@ -231,13 +240,20 @@ struct KernelCore::Impl {
         CleanupObject(hidbus_shared_mem);
         CleanupObject(system_resource_limit);
 
-        for (u32 core_id = 0; core_id < Core::Hardware::NUM_CPU_CORES; core_id++) {
-            if (shutdown_threads[core_id]) {
-                shutdown_threads[core_id]->Close(kernel);
-                shutdown_threads[core_id] = nullptr;
+        // The scheduler only points at its main and idle threads. Left open, they were freed with
+        // the slab heaps without being finalized, and each one's fiber (a 2 MiB stack) leaked: 8
+        // per kernel started. Every core's threads are closed before any scheduler goes: closing
+        // one takes the scheduler lock, whose release can update the schedulers of all cores.
+        for (auto* threads : {&shutdown_threads, &main_threads, &idle_threads}) {
+            for (auto*& thread : *threads) {
+                if (thread) {
+                    thread->Close(kernel);
+                    thread = nullptr;
+                }
             }
-
-            schedulers[core_id].reset();
+        }
+        for (auto& scheduler : schedulers) {
+            scheduler.reset();
         }
 
         // Next host thead ID to use, IDs below NUM_CPU_CORES represent core threads, the rest others
@@ -278,6 +294,7 @@ struct KernelCore::Impl {
         services_closed = false;
         guest_services = 0;
         starting_services.clear();
+        return true;
     }
 
     void CloseServices() {
@@ -285,13 +302,17 @@ struct KernelCore::Impl {
         // the services on guest cores all run on core 3, so one still starting would block that
         // core on the lock in RunServer, and the servers waited on here could never stop (a close
         // while the boot shader cache loads starts the guest cores just then). Servers that start
-        // from now on are refused.
+        // from now on are refused, and kept until the kernel shuts down (the call from Shutdown).
         std::vector<std::unique_ptr<Service::ServerManager>> managers;
         {
             std::scoped_lock lk{server_lock};
             services_closed = true;
             managers = std::move(server_managers);
             server_managers.clear();
+            for (auto& refused : refused_servers) {
+                managers.push_back(std::move(refused));
+            }
+            refused_servers.clear();
         }
         for (auto& manager : managers) {
             manager.reset();
@@ -308,11 +329,13 @@ struct KernelCore::Impl {
             main_thread->SetCurrentCore(core);
             ASSERT(Kernel::KThread::InitializeMainThread(system, main_thread, core).IsSuccess());
             KThread::Register(system.Kernel(), main_thread);
+            main_threads[i] = main_thread;
 
             auto* idle_thread{Kernel::KThread::Create(system.Kernel())};
             idle_thread->SetCurrentCore(core);
             ASSERT(Kernel::KThread::InitializeIdleThread(system, idle_thread, core).IsSuccess());
             KThread::Register(system.Kernel(), idle_thread);
+            idle_threads[i] = idle_thread;
 
             schedulers[i]->Initialize(system.Kernel(), main_thread, idle_thread, core);
         }
@@ -956,10 +979,13 @@ struct KernelCore::Impl {
     std::optional<KMemoryLayout> memory_layout;
 
     std::array<KThread*, Core::Hardware::NUM_CPU_CORES> shutdown_threads{};
+    std::array<KThread*, Core::Hardware::NUM_CPU_CORES> main_threads{};
+    std::array<KThread*, Core::Hardware::NUM_CPU_CORES> idle_threads{};
     std::array<std::optional<Kernel::KScheduler>, Core::Hardware::NUM_CPU_CORES> schedulers{};
 
     bool is_multicore{};
     std::atomic_bool is_shutting_down{};
+    bool shutdown_pending{};
     u32 single_core_thread_id{};
 
     std::array<u64, Core::Hardware::NUM_CPU_CORES> svc_ticks{};
@@ -988,8 +1014,12 @@ Result KernelCore::Initialize() {
     return result;
 }
 
-void KernelCore::Shutdown() {
-    impl->Shutdown(*this);
+bool KernelCore::Shutdown() {
+    return impl->Shutdown(*this);
+}
+
+bool KernelCore::FinishShutdown() {
+    return !impl->shutdown_pending || impl->Shutdown(*this, {});
 }
 
 void KernelCore::CloseServices() {
@@ -1157,16 +1187,27 @@ void KernelCore::UnregisterInUseObject(KAutoObject* object) {
 void KernelCore::RunServer(std::unique_ptr<Service::ServerManager>&& server_manager) {
     auto* manager = server_manager.get();
 
+    bool refused = false;
     {
         std::scoped_lock lk{impl->server_lock};
         if (impl->starting_services.erase(GetCurrentThreadPointer(*this)) != 0) {
             impl->services_changed.notify_all();
         }
         if (impl->is_shutting_down || impl->services_closed) {
-            return;
+            refused = true;
+        } else {
+            impl->server_managers.emplace_back(std::move(server_manager));
         }
+    }
 
-        impl->server_managers.emplace_back(std::move(server_manager));
+    if (refused) {
+        // Services are closing: this server never runs. It stays ours until SkipLoop is done, so a
+        // CloseServices running meanwhile can't destroy it under us. Then the kernel keeps it until
+        // it shuts down.
+        manager->SkipLoop();
+        std::scoped_lock lk{impl->server_lock};
+        impl->refused_servers.emplace_back(std::move(server_manager));
+        return;
     }
 
     manager->LoopProcess();
